@@ -583,16 +583,17 @@ const medicalLabels = {
                 >
                                   <Input type="number" min="0" step="0.01" inputMode="decimal" {...register('estimatedLoss')} />
                                 </FormField>
-                                <FormField
+                  <FormField
                   label={isMedicalClaim ? medicalLabels.asset : 'Affected property or asset'}
                   error={errors.affectedAsset?.message}
+                  hint="This property is linked to your selected insurance policy and cannot be changed."
                   required
                 >
-                                  <Input placeholder={
-                    isMedicalClaim
-                      ? 'Enter the patient or covered traveller name'
-                      : 'Describe the affected property or asset'
-                  } {...register('affectedAsset')} />
+                  <Input
+                    value={watch('affectedAsset') || ''}
+                    readOnly
+                    className="cursor-not-allowed bg-muted"
+                  />
                 </FormField>
               </div>
             )}
