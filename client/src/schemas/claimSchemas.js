@@ -112,6 +112,7 @@ export function createClaimFormSchema({
         required_error: messages.amount,
       })
         .positive(messages.positiveAmount)
+        .int('Claim amount must be a whole number. Decimal values are not allowed.')
         .max(1e11, 'Amount exceeds the permitted limit')
     ),
 
