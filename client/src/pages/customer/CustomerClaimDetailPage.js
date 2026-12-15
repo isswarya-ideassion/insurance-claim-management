@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Navigate, useParams, useSearchParams } from 'react-router-dom'
+import { Navigate,useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { FlaskConical, Upload } from 'lucide-react'
 import { StepMark } from '@/components/common/StepMark.js'
 import { POLICY_TYPE_LABELS, humanize } from '@shared/constants.js'
@@ -54,6 +54,7 @@ function Journey({ status }) {
 }
 
 export default function CustomerClaimDetailPage() {
+  const navigate = useNavigate()
   const { id } = useParams()
   const [params, setParams] = useSearchParams()
   const query = useApiQuery(() => claimsService.get(id), [id])
@@ -90,6 +91,9 @@ const isMedicalClaim = isHealthClaim || isTravelMedicalClaim
             </p>
           </div>
           <TransitionActions claimId={id} status={claim.status} version={claim.updated_at} onChanged={refresh} customer />
+          <Button onClick={() => navigate('/customer/claims/new')}>
+    + New Claim
+  </Button>
         </div>
         <Journey status={claim.status} />
         {openRequests > 0 && (

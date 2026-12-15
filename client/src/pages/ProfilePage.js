@@ -15,8 +15,18 @@ import { formatAuthority } from '@/utils/format.js'
 import { PhoneInput, formatLocalMobile } from '@/components/common/PhoneInput.js'
 
 const schema = z.object({
-  fullName: z.string().trim().min(2, 'Enter your full name'),
-  phone: z.string().trim().refine((v) => v === '' || indianMobileDigits(v) !== null, INDIAN_MOBILE_MESSAGE),
+  fullName: z.string()
+    .trim()
+    .min(2, 'Enter your full name as per Aadhaar')
+    .regex(
+      /^[A-Za-z]+(?:[ .'-][A-Za-z]+)*$/,
+      'Enter a valid name without numbers or special characters'
+    ),
+
+  phone: z.string().trim().refine(
+    (v) => v === '' || indianMobileDigits(v) !== null,
+    INDIAN_MOBILE_MESSAGE
+  ),
 })
 
 export default function ProfilePage() {
@@ -42,10 +52,17 @@ export default function ProfilePage() {
             className="grid gap-4 sm:grid-cols-2"
             noValidate
           >
-            <FormField label="Full name" error={formState.errors.fullName?.message} required>
-              <Input {...register('fullName')} />
-            </FormField>
-            <FormField label="Mobile number" hint="10-digit Indian mobile number" error={formState.errors.phone?.message}>
+         <FormField
+          label="Full Name (as per Aadhaar)"
+          error={formState.errors.fullName?.message}
+          required
+        >
+          <Input
+            {...register('fullName')}
+            placeholder="Enter your full name as per Aadhaar"
+          />
+        </FormField>
+            <FormField label="Mobile number" error={formState.errors.phone?.message}>
               <PhoneInput {...register('phone')} />
             </FormField>
             <div className="sm:col-span-2">

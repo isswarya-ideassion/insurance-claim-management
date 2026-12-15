@@ -580,17 +580,23 @@ const medicalLabels = {
                 >
                                   <Input type="number" min="0" step="0.01" inputMode="decimal" {...register('estimatedLoss')} />
                                 </FormField>
-                                <FormField
-                  label={isMedicalClaim ? medicalLabels.asset : 'Affected property or asset'}
-                  error={errors.affectedAsset?.message}
-                  required
-                >
-                                  <Input placeholder={
-                    isMedicalClaim
-                      ? 'Enter the patient or covered traveller name'
-                      : 'Describe the affected property or asset'
-                  } {...register('affectedAsset')} />
-                </FormField>
+                  <FormField
+                label={isMedicalClaim ? 'Patient Name' : 'Affected property or asset'}
+                error={errors.affectedAsset?.message}
+                hint={
+                  isMedicalClaim
+                    ? 'Enter the name of the patient receiving medical treatment.'
+                    : 'This property is linked to your selected insurance policy and cannot be changed.'
+                }
+                required
+              >
+                <Input
+                  {...register('affectedAsset')}
+                  readOnly={!isMedicalClaim}
+                  placeholder={isMedicalClaim ? 'Enter patient name' : ''}
+                  className={!isMedicalClaim ? 'cursor-not-allowed bg-muted' : ''}
+                />
+              </FormField>
               </div>
             )}
 
@@ -631,7 +637,7 @@ const medicalLabels = {
                 <FormField label="Contact name" error={errors.contactName?.message} required>
                   <Input autoComplete="name" {...register('contactName')} />
                 </FormField>
-                <FormField label="Mobile number" hint="10-digit Indian mobile number" error={errors.contactPhone?.message} required>
+                <FormField label="Mobile number" error={errors.contactPhone?.message} required>
                   <PhoneInput {...register('contactPhone')} />
                 </FormField>
                 <FormField label="Email" error={errors.contactEmail?.message} required className="sm:col-span-2">
