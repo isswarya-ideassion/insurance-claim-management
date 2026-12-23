@@ -333,8 +333,11 @@ async function buildListFilter(ctx, query) {
   const filters = [scope]
   const customerOnly = !isStaff(ctx.actor)
 
-  if (query.status?.length) filters.push({ status: { in: query.status } })
-  else if (!customerOnly) filters.push({ status: { ne: 'DRAFT' } })
+  if (query.status?.length) {
+  filters.push({ status: { in: query.status } })
+} else if (!customerOnly) {
+  filters.push({ status: { ne: 'DRAFT' } })
+}
   if (customerOnly) filters.push({ $or: [{ claim_number: { ne: null } }, { status: 'DRAFT' }] })
   if (query.claimType?.length) filters.push({ claim_type: { in: query.claimType } })
   if (query.priority?.length) filters.push({ priority: { in: query.priority } })

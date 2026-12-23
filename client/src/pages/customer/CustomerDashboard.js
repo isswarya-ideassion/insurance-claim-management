@@ -64,7 +64,14 @@ export default function CustomerDashboard() {
       )}
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard index={0} label="Active claims" value={claims.data ? active.length : null} icon={FileText} tone="navy" to="/customer/claims" />
+        <KpiCard
+          index={0}
+          label="Active claims"
+          value={claims.data ? active.length : null}
+          icon={FileText}
+          tone="navy"
+          to={`/customer/claims?status=${ACTIVE.join(',')}`}
+        />
         <KpiCard index={1} label="Open requests" value={requests.meta?.total} icon={Inbox} tone="amber" to="/customer/requests" />
         <KpiCard index={2} label="Policies" value={policies.meta?.total} icon={ShieldCheck} tone="teal" to="/customer/policies" />
         <KpiCard
