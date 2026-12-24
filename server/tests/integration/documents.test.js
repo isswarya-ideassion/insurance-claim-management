@@ -70,6 +70,48 @@ describe('document upload validation', () => {
   })
 })
 
+describe('removing a document from a draft claim', () => {
+  async function draftWithUpload(who = 'customer.alice', docType = 'PHOTOS') {
+    const draft = await ctx.as(who).post('/claims', { policyNumber: 'HP-MOT-100231' })
+    expect(draft.status, JSON.stringify(draft.body)).toBe(201)
+    const claimId = draft.body.data.id
+    const up = await ctx.as(who).upload(`/claims/${claimId}/documents`, { buffer: samplePdf(`draft ${Math.random()}`), filename: 'photo.pdf', fields: { docType } })
+    expect(up.status, JSON.stringify(up.body)).toBe(201)
+    return { claimId, doc: await ctx.db.findById('documents', up.body.data.document.id) }
+  }
+
+  it('deletes the document, its versions and its stored file, and reopens the requirement it answered', async () => {
+    const { claimId, doc } = await draftWithUpload()
+    const [requirement] = await ctx.db.findMany('artifact_requirements', { where: { claim_id: claimId, document_id: doc.id } })
+
+    const res = await ctx.as('customer.alice').delete(`/documents/${doc.id}`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    expect(res.body.data).toMatchObject({ id: doc.id, removed: true })
+
+    expect(await ctx.db.findById('documents', doc.id)).toBeNull()
+    expect(await ctx.db.count('document_versions', { document_id: doc.id })).toBe(0)
+    expect(await ctx.db.query('select 1 from public.document_files where storage_key = $1', [doc.storage_key])).toHaveLength(0)
+    if (requirement) {
+      expect(await ctx.db.findById('artifact_requirements', requirement.id)).toMatchObject({ status: 'MISSING', document_id: null, received_at: null })
+    }
+    expect(await ctx.db.count('audit_logs', { entity_id: doc.id, action: 'DOCUMENT_REMOVED' })).toBe(1)
+    const list = await ctx.as('customer.alice').get(`/claims/${claimId}/documents`)
+    expect(list.body.data.map((d) => d.id)).not.toContain(doc.id)
+  })
+
+  it('refuses to remove documents from someone else’s draft or from a submitted claim', async () => {
+    const { doc } = await draftWithUpload()
+    expect((await ctx.as('customer.ben').delete(`/documents/${doc.id}`)).status).toBe(404)
+    expect(await ctx.db.findById('documents', doc.id)).not.toBeNull()
+
+    const claim = await ctx.claimByNumber('HPC-2026-000104')
+    const [submittedDoc] = await ctx.db.findMany('documents', { where: { claim_id: claim.id }, limit: 1 })
+    const res = await ctx.as('customer.ben').delete(`/documents/${submittedDoc.id}`)
+    expect(res.status).toBe(409)
+    expect(res.body.error.code).toBe('DOCUMENT_NOT_REMOVABLE')
+  })
+})
+
 describe('secure download', () => {
   it('streams files only to authorised users with no-store caching', async () => {
     const claim = await ctx.claimByNumber('HPC-2026-000104')

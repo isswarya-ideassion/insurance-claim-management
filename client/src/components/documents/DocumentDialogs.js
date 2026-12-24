@@ -14,11 +14,17 @@ import { MAX_UPLOAD_MB } from '@/constants/config.js'
 import { cn } from '@/lib/utils.js'
 import { DocumentImageForensicsPanel } from '@/components/automation/ImageForensicsAlert.js'
 import { DocumentAiScanPanel } from '@/components/automation/DocumentAiScan.js'
+import { RemoveFileButton } from './RemoveFileButton.js'
 
 const CUSTOMER_DOC_TYPES = DOCUMENT_TYPES.filter((c) => !INTERNAL_DOCUMENT_TYPES.includes(c))
 
+/**
+ * Pass `onSubmitFile` to take the chosen file and upload it yourself (the claim
+ * wizard does, so each upload can be cancelled from its document list); without
+ * it the dialog uploads the file and calls `onUploaded`.
+ */
 export function UploadDocumentDialog({ open, onOpenChange, claimId, customer = false, defaultDocType,requiredDocTypes = [],
-  uploadedDocuments = [], replaces, artifactRequirementId, onUploaded }) {
+  uploadedDocuments = [], replaces, artifactRequirementId, onUploaded, onSubmitFile }) {
   const [docType, setDocType] = useState(defaultDocType || '')
   const [file, setFile] = useState(null)
   const [localError, setLocalError] = useState(null)
@@ -42,7 +48,20 @@ export function UploadDocumentDialog({ open, onOpenChange, claimId, customer = f
     setFile(f)
   }
 
+  /** Clears the chosen file, including the input, so the same file can be picked again. */
+  function clearFile() {
+    setFile(null)
+    setLocalError(null)
+    if (inputRef.current) inputRef.current.value = ''
+  }
+
   async function submit() {
+    if (onSubmitFile) {
+      onSubmitFile({ file, docType })
+      clearFile()
+      onOpenChange(false)
+      return
+    }
     const result = await action.run(
       () => documentsService.upload(claimId, { file, docType, artifactRequirementId, replacesDocumentId: replaces?.id }),
       { success: replaces ? 'New version uploaded' : 'Document uploaded' },
@@ -141,8 +160,11 @@ const documentSections = [
           >
             <UploadCloud className="size-8 text-muted-foreground" aria-hidden="true" />
             {file ? (
-              <p className="text-sm">
-                <span className="font-medium">{file.name}</span> · {formatFileSize(file.size)}
+              <p className="flex items-center gap-1 text-sm">
+                <span>
+                  <span className="font-medium">{file.name}</span> · {formatFileSize(file.size)}
+                </span>
+                <RemoveFileButton label={`Remove ${file.name}`} onClick={clearFile} />
               </p>
             ) : (
               <p className="text-sm text-muted-foreground">Drag a file here or choose one</p>

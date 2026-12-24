@@ -20,6 +20,7 @@ export function documentsRoutes() {
   router.get('/claims/:id/documents', byId, controller.list)
   router.post('/claims/:id/documents', byId, uploadSingle, controller.upload)
   router.get('/documents/review-queue', validate({ query: reviewQueueQuery }), controller.reviewQueue)
+  router.delete('/documents/:id', byId, controller.remove)
   router.get('/documents/:id/download', validate({ params: idParams, query: downloadQuery }), controller.download)
   router.get('/documents/:id/versions', byId, controller.versions)
   router.post('/documents/:id/review', validate({ params: idParams, body: reviewSchema }), controller.review)

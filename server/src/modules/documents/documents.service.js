@@ -235,6 +235,56 @@ export async function uploadDocument(ctx, claimId, file, fields) {
   return result
 }
 
+/**
+ * Removes a document the claimant added to their own draft claim (the "×" in
+ * the claim wizard). Nothing on a draft has been reviewed or relied on yet, so
+ * the document, its versions and the stored file are deleted outright and the
+ * requirement it answered is reopened. Submitted claims keep every document.
+ */
+export async function removeDraftDocument(ctx, documentId) {
+  requirePermission(ctx.actor, 'documents.upload')
+  return ctx.db.tx(async (t) => {
+    const doc = await t.findOne('documents', { id: documentId }, { forUpdate: true })
+    if (!doc) throw notFound('Document not found')
+    const claim = await loadAccessibleClaim(t, ctx.actor, doc.claim_id, { forUpdate: true })
+    if (claim.customer_id !== ctx.actor.id && claim.created_by !== ctx.actor.id) throw notFound('Document not found')
+    if (INTERNAL_DOCUMENT_TYPES.includes(doc.doc_type)) throw notFound('Document not found')
+    if (claim.status !== 'DRAFT') {
+      throw businessRule('DOCUMENT_NOT_REMOVABLE', 'Documents can only be removed before the claim is submitted')
+    }
+
+    const versions = await t.findMany('document_versions', { where: { document_id: doc.id } })
+    const requirements = await t.findMany('artifact_requirements', { where: { document_id: doc.id } })
+    for (const r of requirements) {
+      await t.updateById('artifact_requirements', r.id, {
+        status: r.requested_at ? 'REQUESTED' : 'MISSING',
+        document_id: null,
+        responded_by: null,
+        received_at: null,
+        response_text: null,
+      })
+    }
+    // Versions, AI scans of this file and auto-pilot references are append-only;
+    // the database lets this transaction alone remove them (migration 20261224000020).
+    // Versions cascade with the document; other references are set to null.
+    await t.query(`select set_config('app.document_removal', 'on', true)`)
+    await t.query('delete from public.ai_runs where document_id = $1 and claim_id = $2', [doc.id, doc.claim_id])
+    await t.remove('documents', { id: doc.id })
+    await t.query(`select set_config('app.document_removal', 'off', true)`)
+    await ctx.storage.remove([doc.storage_key, ...versions.map((v) => v.storage_key)], t)
+
+    await recordAudit(t, ctx.actor, {
+      action: 'DOCUMENT_REMOVED',
+      entityType: 'document',
+      entityId: doc.id,
+      claimId: doc.claim_id,
+      before: { ...doc, storage_key: undefined },
+      metadata: { docType: doc.doc_type, fileName: doc.file_name, reason: 'Removed by claimant before submission' },
+    })
+    return { id: doc.id, claim_id: doc.claim_id, doc_type: doc.doc_type, removed: true }
+  })
+}
+
 /** Streams the current version, or a specific earlier version for staff. */
 export async function downloadDocument(ctx, documentId, versionNo = null) {
   const doc = await ctx.db.findById('documents', documentId)

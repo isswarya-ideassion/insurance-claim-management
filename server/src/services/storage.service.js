@@ -32,5 +32,17 @@ export function createDatabaseStorage(db) {
       }
       return content
     },
+    /**
+     * Deletes stored objects. The write-once trigger allows this only when the
+     * transaction opts in, so pass the transaction that removes the metadata.
+     */
+    async remove(storageKeys, t) {
+      if (!t) throw new Error('storage.remove must run inside the transaction that removes the document')
+      const keys = [...new Set(storageKeys.filter(Boolean))]
+      if (keys.length === 0) return
+      await t.query(`select set_config('app.allow_file_delete', 'on', true)`)
+      await t.query('delete from public.document_files where storage_key = any($1::text[])', [keys])
+      await t.query(`select set_config('app.allow_file_delete', 'off', true)`)
+    },
   }
 }
