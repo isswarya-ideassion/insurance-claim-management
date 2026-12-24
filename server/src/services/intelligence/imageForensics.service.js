@@ -138,6 +138,23 @@ const dayStart = (d) => {
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 const round3 = (n) => Math.round(n * 1000) / 1000
 
+/** Tools and OS labels that mark a file as a screen capture, in its name or metadata. */
+const SCREEN_CAPTURE_MARKERS = /screen ?shot|screen ?capture|snipping ?tool|sharex|greenshot|lightshot|snagit/i
+/** A screen capture filed as a photo is judged as a general document. */
+const SCREEN_CAPTURE_DOC_TYPE = 'OTHER'
+const SCREEN_CAPTURE_DETAIL = 'Filed as a photo, but this is a screen capture, not a photograph of the loss.'
+
+/**
+ * Whether an image is a screen capture rather than a camera photograph: named
+ * or tagged as a screenshot, or a PNG with no camera capture data (cameras
+ * write JPEG/HEIC with a capture date; screenshot tools write bare PNGs).
+ */
+export function looksLikeScreenCapture({ buffer, mimeType, fileName, meta }) {
+  if (SCREEN_CAPTURE_MARKERS.test(fileName || '')) return true
+  if (SCREEN_CAPTURE_MARKERS.test(metadataText(buffer))) return true
+  return mimeType === 'image/png' && !meta?.earliestCaptureDate
+}
+
 export const sha256Hex = (buffer) => createHash('sha256').update(buffer).digest('hex')
 
 /** Latin1 view of the regions of the file where metadata lives. */
@@ -371,10 +388,17 @@ export function scanImage({ buffer, document, claim, policy = null, duplicates =
 
   // Relevance — is this claim evidence at all? A few-hundred-byte placeholder is not judged
   // (a small text image compresses to well under the duplicate floor, so that floor is too high here).
-  const relevance =
+  // Photos are exempt (a damage photo has no bill text), but a screen capture filed as
+  // a photo is not a photograph of the loss, so it is judged like any document.
+  const screenCapture =
+    document.doc_type === 'PHOTOS' && looksLikeScreenCapture({ buffer, mimeType: document.mime_type, fileName: document.file_name, meta })
+  let relevance =
     buffer.length >= MIN_RELEVANCE_BYTES
-      ? assessRelevance({ read: ocr.textRead, docType: document.doc_type, claim, policy })
+      ? assessRelevance({ read: ocr.textRead, docType: screenCapture ? SCREEN_CAPTURE_DOC_TYPE : document.doc_type, claim, policy })
       : { status: RELEVANCE.UNKNOWN }
+  if (screenCapture && relevance.status === RELEVANCE.IRRELEVANT) {
+    relevance = { ...relevance, detail: `${SCREEN_CAPTURE_DETAIL} ${relevance.detail ?? ''}`.trim().slice(0, 300) }
+  }
   if (relevance.status === RELEVANCE.IRRELEVANT) {
     // The duplicate match is dropped outright (the point of this check); other
     // indicators stay visible as notes but are not fraud indicators here.

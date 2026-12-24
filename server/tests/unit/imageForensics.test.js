@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { crc32 } from 'node:zlib'
 import { createAiProvider } from '../../src/services/ai.service.js'
 import {
   CHECK_REASON_CODES,
@@ -6,6 +7,7 @@ import {
   inspectMetadata,
   imageFraudAlertSchema,
   isFraudAlert,
+  looksLikeScreenCapture,
   scanImage,
 } from '../../src/services/intelligence/imageForensics.service.js'
 import { IRRELEVANT_EVIDENCE, assessRelevance, relevanceSignals } from '../../src/services/intelligence/documentRelevance.js'
@@ -119,10 +121,41 @@ describe('Beacon claim-relevance check', () => {
     expect(alert.checks.map((c) => c.check)).toContain('DUPLICATE_IMAGE')
   })
 
-  it('does not judge photos: a damage photo with no text still gets the duplicate check', () => {
-    const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'PHOTOS' }), claim, duplicates: dup })
+  it('does not judge photos: a camera photo with no text still gets the duplicate check', () => {
+    // A camera original carries a capture date; one after the loss raises nothing by itself.
+    const cameraPhoto = withPngText(unrelated, 'DateTimeOriginal', exifDate(new Date(lossDate.getTime() + DAY)))
+    const alert = scanImage({ buffer: cameraPhoto, document: doc({ doc_type: 'PHOTOS' }), claim, duplicates: dup })
     expect(alert.relevance).toBe('UNKNOWN')
     expect(alert.checks.map((c) => c.check)).toEqual(['DUPLICATE_IMAGE'])
+  })
+
+  it('judges a screen capture filed as a photo like any document', () => {
+    // A PNG with no camera data: a screenshot, not a photograph of the loss.
+    const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'PHOTOS', file_name: 'image _3_.png' }), claim })
+    expect(alert.relevance).toBe('IRRELEVANT')
+    expect(alert.checks.map((c) => c.check)).toEqual(['IRRELEVANT_DOCUMENT'])
+    expect(alert.relevanceDetail).toMatch(/^Filed as a photo, but this is a screen capture/)
+    expect(isFraudAlert(alert)).toBe(false)
+  })
+
+  it('keeps a screen capture of a genuine bill filed as a photo relevant', () => {
+    const alert = scanImage({ buffer: buildForgedBillPng(lossDate), document: doc({ doc_type: 'PHOTOS', file_name: 'Screenshot_bill.png' }), claim })
+    expect(alert?.relevance ?? 'RELEVANT').not.toBe('IRRELEVANT')
+  })
+
+  it('still does not judge ID proofs, even as screenshots (a DigiLocker capture is a valid ID copy)', () => {
+    const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'ID_PROOF', file_name: 'Screenshot_aadhaar.png' }), claim })
+    expect(alert?.relevance ?? 'UNKNOWN').toBe('UNKNOWN')
+  })
+
+  it('recognises screen captures by file name, metadata or a PNG without camera data', () => {
+    const none = { earliestCaptureDate: null }
+    const shot = { earliestCaptureDate: new Date() }
+    expect(looksLikeScreenCapture({ buffer: Buffer.alloc(16), mimeType: 'image/jpeg', fileName: 'Screenshot_20261224-161800_WhatsApp.jpg', meta: shot })).toBe(true)
+    expect(looksLikeScreenCapture({ buffer: Buffer.from('xmp UserComment Screenshot'), mimeType: 'image/jpeg', fileName: 'IMG.jpg', meta: shot })).toBe(true)
+    expect(looksLikeScreenCapture({ buffer: Buffer.alloc(16), mimeType: 'image/png', fileName: 'image.png', meta: none })).toBe(true)
+    expect(looksLikeScreenCapture({ buffer: Buffer.alloc(16), mimeType: 'image/png', fileName: 'IMG_2041.png', meta: shot })).toBe(false)
+    expect(looksLikeScreenCapture({ buffer: Buffer.alloc(16), mimeType: 'image/jpeg', fileName: 'IMG_2041.jpg', meta: none })).toBe(false)
   })
 
   it('counts the insured name, policy number or loss location as claim evidence', () => {
@@ -190,3 +223,18 @@ describe('Beacon triage with image forensics', () => {
     expect(flagged.fraud_score).toBeGreaterThan(clean.fraud_score)
   })
 })
+
+/** Inserts a PNG tEXt chunk after IHDR (how cameras and phones store capture metadata in PNGs). */
+function withPngText(png, keyword, text) {
+  const data = Buffer.from(`${keyword} ${text}`, 'latin1')
+  const type = Buffer.from('tEXt', 'latin1')
+  const length = Buffer.alloc(4)
+  length.writeUInt32BE(data.length)
+  const crc = Buffer.alloc(4)
+  crc.writeUInt32BE(crc32(Buffer.concat([type, data])) >>> 0)
+  const ihdrEnd = 8 + 4 + 4 + 13 + 4
+  return Buffer.concat([png.subarray(0, ihdrEnd), length, type, data, crc, png.subarray(ihdrEnd)])
+}
+
+/** EXIF date format: 2026:12:24 16:18:00 */
+const exifDate = (d) => d.toISOString().slice(0, 19).replace('T', ' ').replace(/-/g, ':')
