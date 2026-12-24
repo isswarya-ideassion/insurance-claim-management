@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { deflateSync } from 'node:zlib'
 import { buildTextPdf } from '../../src/utils/pdf.js'
 import { extractPdfText } from '../../src/services/intelligence/pdfText.js'
 import { extractAmount, extractIndianFields, maskAadhaar, parseIndianDate } from '../../src/services/intelligence/indianFields.js'
@@ -54,7 +55,62 @@ describe('PDF text extraction', () => {
     expect(out.text).toContain('Policy (Motor)')
     expect(out.text).toContain('1,00,000')
   })
+
+  // ReportLab (and others) wrap each compressed stream in ASCII85: /Filter [ /ASCII85Decode /FlateDecode ].
+  const CONTENT = 'BT /F1 12 Tf 72 720 Td (City Hospital final bill) Tj T* (Total amount Rs 12,500 for claim HPC-2026-000101) Tj ET'
+
+  it('reads text from streams encoded with ASCII85 before Flate (ReportLab PDFs)', () => {
+    const encoded = `${ascii85(deflateSync(Buffer.from(CONTENT, 'latin1')))}~>`
+    const out = extractPdfText(pdfWithStream('/Filter [ /ASCII85Decode /FlateDecode ]', encoded))
+    expect(out.hasTextLayer).toBe(true)
+    expect(out.text).toContain('City Hospital final bill')
+    expect(out.text).toContain('Total amount Rs 12,500')
+  })
+
+  it('reads ASCII85 shorthand names and ASCIIHex streams', () => {
+    const a85 = extractPdfText(pdfWithStream('/Filter [ /A85 /Fl ]', `${ascii85(deflateSync(Buffer.from(CONTENT, 'latin1')))}~>`))
+    expect(a85.text).toContain('City Hospital final bill')
+    const hex = extractPdfText(pdfWithStream('/Filter /ASCIIHexDecode', `${Buffer.from(CONTENT, 'latin1').toString('hex')}>`))
+    expect(hex.text).toContain('Total amount Rs 12,500')
+  })
+
+  it('skips image streams it cannot decode instead of reading their bytes as text', () => {
+    const jpegLike = Buffer.from(`\xff\xd8\xff (Not real text) Tj ${'x'.repeat(40)}`, 'latin1').toString('latin1')
+    const out = extractPdfText(pdfWithStream('/Subtype /Image /Filter /DCTDecode', jpegLike))
+    expect(out.text).not.toContain('Not real text')
+  })
 })
+
+/** Minimal ASCII85 encoder (PDF flavour, no <~ prefix), to build fixtures. */
+function ascii85(bytes) {
+  let out = ''
+  for (let i = 0; i < bytes.length; i += 4) {
+    const chunk = [0, 1, 2, 3].map((k) => bytes[i + k] ?? 0)
+    const n = bytes.length - i >= 4 ? 4 : bytes.length - i
+    let value = ((chunk[0] << 24) | (chunk[1] << 16) | (chunk[2] << 8) | chunk[3]) >>> 0
+    if (value === 0 && n === 4) {
+      out += 'z'
+      continue
+    }
+    const digits = []
+    for (let d = 0; d < 5; d += 1) {
+      digits.unshift(String.fromCharCode((value % 85) + 33))
+      value = Math.floor(value / 85)
+    }
+    out += digits.slice(0, n + 1).join('')
+  }
+  return out
+}
+
+/** A one-page PDF whose content stream has the given filter dictionary entry and body. */
+function pdfWithStream(filterEntry, body) {
+  return Buffer.from(
+    `%PDF-1.4\n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n` +
+      `3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj\n` +
+      `4 0 obj << ${filterEntry} /Length ${body.length} >>\nstream\n${body}\nendstream\nendobj\ntrailer << /Root 1 0 R >>\n%%EOF\n`,
+    'latin1',
+  )
+}
 
 describe('Indian field extraction', () => {
   it('pulls statutory identifiers off a GST invoice', () => {
