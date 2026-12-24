@@ -159,6 +159,16 @@ describe('document review and artifact requirements', () => {
   it('takes a replacement as a new version of the same document and auto-returns the claim to review', async () => {
     const claim = await ctx.claimByNumber('HPC-2026-000104')
     const rejected = await ctx.db.findOne('documents', { claim_id: claim.id, doc_type: 'INVOICE', status: 'REJECTED' })
+    // A new version keeps the type chosen at first upload.
+    const wrongType = await ctx.as('customer.ben').upload(`/claims/${claim.id}/documents`, {
+      buffer: samplePdf('not an invoice'),
+      filename: 'photo.pdf',
+      fields: { docType: 'PHOTOS', replacesDocumentId: rejected.id },
+    })
+    expect(wrongType.status).toBe(409)
+    expect(wrongType.body.error.code).toBe('DOC_TYPE_MISMATCH')
+    expect(await ctx.db.findOne('documents', { id: rejected.id })).toMatchObject({ doc_type: 'INVOICE', version: 1, status: 'REJECTED' })
+
     const up = await ctx.as('customer.ben').upload(`/claims/${claim.id}/documents`, {
       buffer: samplePdf('itemised invoice'),
       filename: 'itemised-invoice.pdf',

@@ -141,12 +141,19 @@ export async function uploadDocument(ctx, claimId, file, fields) {
     await ctx.storage.put(storageKey, file.buffer, mime, t)
     const now = new Date()
     const fileColumns = { file_name: fileName, mime_type: mime, size_bytes: file.size, sha256, storage_key: storageKey }
+    // A new version keeps the document type chosen at first upload, so the type
+    // shown in the required-documents summary and on the document row stays the same.
+    const previous = fields.replacesDocumentId
+      ? await t.findOne('documents', { id: fields.replacesDocumentId, claim_id: claimId }, { forUpdate: true })
+      : null
+    if (fields.replacesDocumentId && !previous) throw notFound('Document to replace was not found on this claim')
+    if (previous && previous.doc_type !== fields.docType) {
+      throw businessRule('DOC_TYPE_MISMATCH', `A new version must keep the document type ${humanize(previous.doc_type)}`)
+    }
     const requirement = await requirementForUpload(t, claimId, fields.docType, fields.artifactRequirementId)
 
     let doc
-    if (fields.replacesDocumentId) {
-      const previous = await t.findOne('documents', { id: fields.replacesDocumentId, claim_id: claimId }, { forUpdate: true })
-      if (!previous) throw notFound('Document to replace was not found on this claim')
+    if (previous) {
       await t.update('document_versions', { document_id: previous.id, version_no: previous.version }, { status: 'SUPERSEDED' })
       doc = await t.updateById('documents', previous.id, {
         ...fileColumns,

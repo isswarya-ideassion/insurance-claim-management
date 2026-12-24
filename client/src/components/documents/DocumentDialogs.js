@@ -120,7 +120,7 @@ const documentSections = [
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{replaces ? `Upload new version of ${replaces.file_name}` : 'Upload document'}</DialogTitle>
+          <DialogTitle>{replaces ? `Upload new version of ${humanize(replaces.doc_type)}` : 'Upload document'}</DialogTitle>
           <DialogDescription>Files are stored privately and are only visible to people authorized for this claim. PDF, JPEG, PNG or WebP up to {MAX_UPLOAD_MB} MB.</DialogDescription>
         </DialogHeader>
         <div className="space-y-4">

@@ -92,9 +92,13 @@ export function DocumentList({ documents, claimId, customer = false, canUpload =
                 <FileText className="size-4" aria-hidden="true" />
               </div>
               <div className="min-w-0">
-                <p className="truncate text-sm font-medium">{doc.file_name}</p>
-                <p className="text-xs text-muted-foreground">
-                  {humanize(doc.doc_type)} · v{doc.version} · {formatFileSize(doc.size_bytes)} · received {formatRelative(doc.received_at)}
+                {/* The type chosen from the dropdown is the title; the raw file name is detail. */}
+                <p className="text-sm font-semibold leading-snug">{humanize(doc.doc_type)}</p>
+                <p className="mt-0.5 truncate text-xs text-foreground/80" title={doc.file_name}>
+                  {doc.file_name}
+                </p>
+                <p className="mt-0.5 text-xs text-muted-foreground">
+                  v{doc.version} · {formatFileSize(doc.size_bytes)} · received {formatRelative(doc.received_at)}
                   {!customer && doc.uploaded_by_name && ` by ${doc.uploaded_by_name}`}
                 </p>
                 {doc.status === 'REJECTED' && doc.rejection_reason && <p className="mt-1 text-xs font-medium text-red-700">Rejected: {doc.rejection_reason}</p>}
@@ -121,12 +125,12 @@ export function DocumentList({ documents, claimId, customer = false, canUpload =
                   Review
                 </Button>
               )}
-              <Button size="icon-sm" variant="ghost" onClick={() => setPreview(doc)} aria-label={`Preview ${doc.file_name}`}>
+              <Button size="icon-sm" variant="ghost" onClick={() => setPreview(doc)} aria-label={`Preview ${humanize(doc.doc_type)} (${doc.file_name})`}>
                 <Eye />
               </Button>
               <DropdownMenu>
                 <DropdownMenuTrigger asChild>
-                  <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${doc.file_name}`}>
+                  <Button size="icon-sm" variant="ghost" aria-label={`More actions for ${humanize(doc.doc_type)} (${doc.file_name})`}>
                     <MoreHorizontal />
                   </Button>
                 </DropdownMenuTrigger>
