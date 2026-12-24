@@ -1,15 +1,13 @@
 import { useState } from 'react'
 import { Ban, CheckCircle2, FileX2 } from 'lucide-react'
 import { humanize } from '@shared/constants.js'
+import { beaconDocumentCopy, relevanceReasonOf } from '@shared/beaconCopy.js'
 import { documentsService } from '@/services/documentsService.js'
 import { useAction } from '@/hooks/useApi.js'
 import { useAuth } from '@/context/AuthContext.js'
 import { Badge } from '@/components/ui/badge.js'
 import { Button } from '@/components/ui/button.js'
 import { cn } from '@/lib/utils.js'
-
-/** Same text as the server's IRRELEVANT_REJECTION_REASON (services/intelligence/documentRelevance.js). */
-export const IRRELEVANT_REJECTION_REASON = 'Unnecessary / unrelated document flagged by Beacon AI'
 
 /** True when a Beacon result marks the file as unrelated to the claim. */
 export const isIrrelevant = (x) => x?.relevance === 'IRRELEVANT' || x?.status === 'IRRELEVANT'
@@ -28,15 +26,18 @@ export function groupIrrelevantAlerts(alerts = []) {
     const key = a.sha256 || `${normalizeName(a.fileName)}|${a.evidence?.[0] ?? a.relevanceDetail ?? ''}`
     let g = groups.get(key)
     if (!g) {
-      g = { key, fileName: a.fileName, documentIds: [], docTypes: [], detail: a.relevanceDetail ?? null, notes: [] }
+      g = { key, fileName: a.fileName, documentIds: [], docTypes: [], docTypeById: {}, reason: null, detail: a.relevanceDetail ?? null, notes: [] }
       groups.set(key, g)
     }
     if (a.documentId && !g.documentIds.includes(a.documentId)) g.documentIds.push(a.documentId)
+    if (a.documentId && a.docType) g.docTypeById[a.documentId] = a.docType
+    if (!g.reason) g.reason = a.relevanceReason ?? null
     const slot = a.docType ? humanize(a.docType) : null
     if (slot && !g.docTypes.includes(slot)) g.docTypes.push(slot)
     if (!g.detail && a.relevanceDetail) g.detail = a.relevanceDetail
     for (const n of (a.evidence || []).filter((e) => e.startsWith('Also noted'))) if (!g.notes.includes(n)) g.notes.push(n)
   }
+  for (const g of groups.values()) g.reason = relevanceReasonOf({ reason: g.reason, detail: g.detail })
   return [...groups.values()]
 }
 
@@ -44,16 +45,25 @@ export function groupIrrelevantAlerts(alerts = []) {
 export const groupLabel = (g) => (g.docTypes.length ? `${g.fileName} (${g.docTypes.join(', ')})` : g.fileName)
 
 /**
- * Beacon found nothing in this file that relates to the claim. Not a fraud
+ * Beacon found nothing in this file that fits the document type it was filed
+ * as. The wording names that type (shared/beaconCopy.js) and says whether the
+ * file was unreadable or its text simply does not match. Not a fraud
  * alert: the reviewer either keeps the file or rejects it in one click (the
  * normal document rejection: claimant notified, reason recorded, audited).
  *
  * `documentStatus` is the document's review status when the caller knows it;
  * without it the button is shown and the server decides. `documentIds` covers
- * the same file filed in several slots: one notice, one click rejects each copy.
+ * the same file filed in several slots: one notice, one click rejects each copy,
+ * each with the reason for its own type (`docTypeById`, falling back to `docType`).
+ * `reason` is a RELEVANCE_REASONS value; without it, it is read from `detail`.
  */
-export function UnnecessaryDocumentNotice({ documentId, documentIds, fileName, detail, notes = [], documentStatus, onRejected, className }) {
+export function UnnecessaryDocumentNotice({ documentId, documentIds, docType, docTypeById = {}, reason, fileName, detail, notes = [], documentStatus, onRejected, className }) {
   const ids = documentIds?.length ? documentIds : [documentId].filter(Boolean)
+  const why = relevanceReasonOf({ reason, detail })
+  const typeOf = (id) => docTypeById[id] ?? docType
+  const types = [...new Set((ids.length ? ids.map(typeOf) : [docType]).filter(Boolean))]
+  const copies = (types.length ? types : [undefined]).map((t) => beaconDocumentCopy({ docType: t, reason: why }))
+  const copy = copies[0]
   const { can } = useAuth()
   const action = useAction({ lock: true })
   const [rejectedNow, setRejectedNow] = useState(false)
@@ -68,8 +78,7 @@ export function UnnecessaryDocumentNotice({ documentId, documentIds, fileName, d
         for (const id of ids) {
           last = await documentsService.review(id, {
             decision: 'REJECT',
-            rejectionReason: IRRELEVANT_REJECTION_REASON,
-            comment: 'Rejected from the Beacon AI unnecessary-document notice.',
+            ...(({ rejectionReason, comment }) => ({ rejectionReason, comment }))(beaconDocumentCopy({ docType: typeOf(id), reason: why })),
             beaconFlag: 'IRRELEVANT_DOCUMENT',
           })
         }
@@ -89,12 +98,14 @@ export function UnnecessaryDocumentNotice({ documentId, documentIds, fileName, d
         <div className="flex min-w-0 items-start gap-2">
           <FileX2 className="mt-0.5 size-5 shrink-0 text-amber-700" aria-hidden="true" />
           <div className="min-w-0">
-            <h3 className="text-sm font-semibold text-amber-950">Unnecessary / Non-Claim Document — No relevant claim evidence found.</h3>
-            <p className="text-sm text-amber-950/80">
-              {fileName ? <span className="break-all font-medium">{fileName}: </span> : null}
-              Beacon AI found no invoice, medical, repair, or policy details matching this claim.
-            </p>
-            {detail && <p className="mt-1 text-xs text-amber-950/70">{detail}</p>}
+            <h3 className="text-sm font-semibold text-amber-950">{copy.title}</h3>
+            {copies.map((c, i) => (
+              <p key={i} className="text-sm text-amber-950/80">
+                {i === 0 && fileName ? <span className="break-all font-medium">{fileName}: </span> : null}
+                {c.message}
+              </p>
+            ))}
+            <p className="mt-1 text-xs text-amber-950/70">{copy.detail}</p>
             {notes.length > 0 && (
               <ul className="mt-1 space-y-0.5 text-xs text-amber-950/70">
                 {notes.map((n, i) => (

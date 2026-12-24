@@ -13,6 +13,7 @@ import {
   ROLES,
   humanize,
 } from '../../../../shared/constants.js'
+import { beaconDocumentCopy, relevanceReasonOf } from '../../../../shared/beaconCopy.js'
 import { businessRule, conflict, isMissingSchemaError } from '../../utils/errors.js'
 import { formatInr, hoursFromNow } from '../../utils/format.js'
 import { requirePermission } from '../../services/access.service.js'
@@ -480,12 +481,12 @@ async function routingStage(deps, sweep) {
 /** The relevance of a document: from its Beacon run when recorded there, otherwise read from the file. */
 async function relevanceOf(deps, document, claim, run) {
   const recorded = run?.output?.relevance
-  if (recorded?.status) return { status: recorded.status, detail: recorded.detail || null }
+  if (recorded?.status) return { status: recorded.status, detail: recorded.detail || null, reason: recorded.reason ?? null }
   try {
     const policy = claim.policy_id ? await deps.db.findById('policies', claim.policy_id) : null
     const buffer = await deps.storage.get(document.storage_key)
     const r = assessRelevance({ read: readFileText(buffer, document.mime_type), docType: document.doc_type, claim, policy })
-    return { status: r.status, detail: r.detail || null }
+    return { status: r.status, detail: r.detail || null, reason: r.reason ?? null }
   } catch {
     return { status: RELEVANCE.UNKNOWN, detail: 'The file could not be read, so its relevance was not judged.' }
   }
@@ -523,7 +524,13 @@ async function documentStage(deps, sweep) {
             document.id,
             accept
               ? { decision: 'ACCEPT', comment: `Auto-accepted by Beacon AI: ${decision.message}` }
-              : { decision: 'REJECT', rejectionReason: AUTO_REJECT_REASON, comment: 'Beacon AI found no invoice, medical, repair or policy details matching this claim.', beaconFlag: 'IRRELEVANT_DOCUMENT' },
+              : {
+                  decision: 'REJECT',
+                  rejectionReason: AUTO_REJECT_REASON,
+                  // Says what this document type should show and why this file did not.
+                  comment: `Beacon AI: ${beaconDocumentCopy({ docType: document.doc_type, reason: relevanceReasonOf(judged) }).rejectionReason}.`,
+                  beaconFlag: 'IRRELEVANT_DOCUMENT',
+                },
             // A rejection's follow-up goes to the claim's reviewer, or the Document Review queue.
             { followUpOwnerId: claim.assigned_reviewer_id || null },
           )

@@ -225,7 +225,7 @@ export function ReviewDocumentDialog({ open, onOpenChange, document, onReviewed 
         <DialogHeader>
           <DialogTitle>Review document</DialogTitle>
           <DialogDescription>
-            {document?.file_name} · {humanize(document?.doc_type)} · version {document?.version}
+            {humanize(document?.doc_type)} · {document?.file_name} · version {document?.version}
           </DialogDescription>
         </DialogHeader>
         <div className="space-y-4">

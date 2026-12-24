@@ -376,6 +376,8 @@ function ExtractionReview({ run, claim, imageAlertPinned = false, documentStatus
         <UnnecessaryDocumentNotice
           className="m-3"
           documentId={run.document_id}
+          docType={run.result.document?.doc_type}
+          reason={run.result.relevance.reason}
           detail={run.result.relevance.detail}
           documentStatus={documentStatus}
           onRejected={onRejected}

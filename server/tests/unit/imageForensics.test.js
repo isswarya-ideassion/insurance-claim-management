@@ -10,7 +10,7 @@ import {
   looksLikeScreenCapture,
   scanImage,
 } from '../../src/services/intelligence/imageForensics.service.js'
-import { IRRELEVANT_EVIDENCE, assessRelevance, relevanceSignals } from '../../src/services/intelligence/documentRelevance.js'
+import { assessRelevance, relevanceSignals } from '../../src/services/intelligence/documentRelevance.js'
 import { readFileText } from '../../src/services/intelligence/documentIntelligence.service.js'
 import { encodeGrayPng } from '../../src/services/intelligence/vision/imageCodec.js'
 import { renderText, rasterToGray } from '../../src/services/intelligence/vision/ocr.js'
@@ -109,7 +109,10 @@ describe('Beacon claim-relevance check', () => {
     const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'PROOF_OF_LOSS' }), claim, duplicates: dup })
     expect(alert.relevance).toBe('IRRELEVANT')
     expect(alert.checks.map((c) => c.check)).toEqual(['IRRELEVANT_DOCUMENT'])
-    expect(alert.checks[0]).toMatchObject({ severity: 'MEDIUM', title: 'Unnecessary / Unrelated Document', evidence: IRRELEVANT_EVIDENCE })
+    // Worded for the type it was filed as, not one generic sentence.
+    expect(alert.checks[0]).toMatchObject({ severity: 'MEDIUM', title: 'No Proof of Loss details found' })
+    expect(alert.checks[0].evidence).toBe('Beacon AI could not detect a claim declaration, loss statement, or policy/claim reference expected for a Proof Of Loss.')
+    expect(alert.relevanceReason).toMatch(/^(UNREADABLE|UNRELATED_TEXT)$/)
     expect(alert.matchedClaimNumber).toBeNull()
     expect(isFraudAlert(alert)).toBe(false)
     expect(fraudChecksOf(alert)).toEqual([])
@@ -134,7 +137,10 @@ describe('Beacon claim-relevance check', () => {
     const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'PHOTOS', file_name: 'image _3_.png' }), claim })
     expect(alert.relevance).toBe('IRRELEVANT')
     expect(alert.checks.map((c) => c.check)).toEqual(['IRRELEVANT_DOCUMENT'])
-    expect(alert.relevanceDetail).toMatch(/^Filed as a photo, but this is a screen capture/)
+    expect(alert.relevanceReason).toBe('SCREEN_CAPTURE')
+    expect(alert.checks[0].title).toBe('Image does not appear to show claim-related damage')
+    // A photo is never flagged for missing text.
+    expect(alert.evidence.join(' ')).not.toMatch(/legible|bill, report or form text|could not be read/i)
     expect(isFraudAlert(alert)).toBe(false)
   })
 
