@@ -498,6 +498,10 @@ export const EXTRACTABLE_CLAIM_FIELDS = [
   // Reference-only fields: compared with the policy for consistency, never written to the claim.
   { key: 'policy_number', label: 'Policy number', claimField: null },
   { key: 'insured_name', label: 'Insured name', claimField: null },
+  // About the document itself: shown so a reviewer can check it, never written to the claim.
+  { key: 'document_number', label: 'Document number', claimField: null },
+  { key: 'document_date', label: 'Document date', claimField: null },
+  { key: 'vendor_name', label: 'Issued by (garage / hospital / vendor)', claimField: null },
 ]
 
 /** Claim statuses in which confirmed extraction values may still update the official claim record. */

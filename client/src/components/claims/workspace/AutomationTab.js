@@ -327,6 +327,7 @@ function SummaryCard({ claim, aiStatus }) {
 function displayValue(field, value) {
   if (value === null || value === undefined || value === '') return <span className="text-muted-foreground">—</span>
   if (field.key === 'loss_date') return formatDateTime(value)
+  if (field.key === 'document_date') return formatDate(value)
   if (field.key === 'estimated_loss') return formatMoney(value)
   return String(value)
 }

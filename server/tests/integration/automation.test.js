@@ -1,7 +1,11 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import Anthropic from '@anthropic-ai/sdk'
 import { createTestContext } from '../helpers.js'
-import { mapAnthropicError } from '../../src/services/ai.service.js'
+import { readFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import path from 'node:path'
+import { createAiProvider, mapAnthropicError } from '../../src/services/ai.service.js'
+import { shutdownOcr } from '../../src/services/intelligence/vision/ocrEngine.js'
 import { runDeadlineReminderSweep } from '../../src/modules/automation/reminders.service.js'
 
 let ctx
@@ -10,7 +14,10 @@ beforeAll(async () => {
   ctx = await createTestContext()
   disabledProvider = ctx.deps.ai
 })
-afterAll(() => ctx.close())
+afterAll(async () => {
+  await shutdownOcr()
+  await ctx.close()
+})
 afterEach(() => {
   ctx.deps.ai = disabledProvider
 })
@@ -175,6 +182,72 @@ describe('A. document extraction (intake-parser agent)', () => {
       expect([403, 404], who).toContain(res.status)
     }
     expect((await ctx.as('reviewer.raj').post(`/documents/${doc.id}/extractions`)).status).toBe(201)
+  })
+})
+
+describe('A2. reading real documents ("What Beacon read")', () => {
+  const FIXTURES = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'fixtures', 'documents')
+  const fixture = (name) => readFileSync(path.join(FIXTURES, name))
+  const byKey = (run) => Object.fromEntries(run.result.fields.map((f) => [f.key, f]))
+
+  async function uploadFixture(name, docType) {
+    const claim = await ctx.claimByNumber('HPC-2026-000104')
+    const res = await ctx.as('customer.ben').upload(`/claims/${claim.id}/documents`, { buffer: fixture(name), filename: name, fields: { docType } })
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    return res.body.data.document
+  }
+
+  it('reads the ₹12,000 repair estimate from a text-selectable PDF', async () => {
+    ctx.deps.ai = createAiProvider({ AI_PROVIDER: 'beacon' })
+    const doc = await uploadFixture('repair-estimate-motor-12000.pdf', 'REPAIR_ESTIMATE')
+    const res = await ctx.as('ops.olivia').post(`/documents/${doc.id}/extractions/ensure`)
+    expect(res.status, JSON.stringify(res.body)).toBe(200)
+    const run = res.body.data.run
+    expect(run).toMatchObject({ status: 'SUCCEEDED', provider: 'beacon' })
+    const f = byKey(run)
+    expect(f.estimated_loss.value).toBe(12000)
+    expect(f.policy_number.value).toBe('HP-MOT-100231')
+    expect(f.document_number.value).toBe('EST-2026-48299')
+    expect(f.document_date.value).toBe('2026-12-23')
+    expect(f.vendor_name.value).toBe('Harbor Collision Works')
+    expect(f.loss_date.value).toMatch(/^2026-12-22/)
+    expect(run.result.relevance.status).toBe('RELEVANT')
+  })
+
+  it('reads the proof of loss from a JPEG photo with OCR', async () => {
+    ctx.deps.ai = createAiProvider({ AI_PROVIDER: 'beacon' })
+    const doc = await uploadFixture('proof-of-loss-motor-12000.jpg', 'PROOF_OF_LOSS')
+    const res = await ctx.as('ops.olivia').post(`/documents/${doc.id}/extractions`)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    const f = byKey(res.body.data)
+    expect(f.estimated_loss.value).toBe(12000)
+    expect(f.insured_name.value).toBe('Alice Thornton')
+    expect(f.loss_location.value).toBe('Residential Driveway, 14 Harbor View Lane, Portsmouth')
+    expect(f.policy_number.value).toBe('HP-MOT-100231')
+  })
+
+  it('falls back to Beacon when the language model fails on a readable document', async () => {
+    useFakeAi(async () => {
+      throw mapAnthropicError(new Anthropic.APIConnectionTimeoutError())
+    })
+    const doc = await uploadFixture('repair-estimate-motor-12000.pdf', 'REPAIR_ESTIMATE')
+    const res = await ctx.as('ops.olivia').post(`/documents/${doc.id}/extractions`)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(res.body.data).toMatchObject({ provider: 'beacon', model: expect.stringContaining('fallback from test-double') })
+    expect(byKey(res.body.data).estimated_loss.value).toBe(12000)
+    expect(res.body.data.result.notes[0]).toContain('could not read this document')
+    // The model failure itself is still on record.
+    expect(await ctx.db.count('ai_runs', { document_id: doc.id, status: 'FAILED' })).toBe(1)
+  })
+
+  it('falls back to Beacon when the language model returns no values', async () => {
+    const empty = Object.fromEntries(['loss_date', 'loss_location', 'loss_description', 'estimated_loss', 'affected_asset', 'policy_number', 'insured_name'].map((k) => [k, field(null)]))
+    useFakeAi(async () => ({ data: { document_type: 'unknown', fields: empty, notes: [] }, model: 'test-model', usage: {} }))
+    const doc = await uploadFixture('repair-estimate-motor-12000.pdf', 'REPAIR_ESTIMATE')
+    const res = await ctx.as('ops.olivia').post(`/documents/${doc.id}/extractions`)
+    expect(res.status, JSON.stringify(res.body)).toBe(201)
+    expect(res.body.data.provider).toBe('beacon')
+    expect(byKey(res.body.data).estimated_loss.value).toBe(12000)
   })
 })
 

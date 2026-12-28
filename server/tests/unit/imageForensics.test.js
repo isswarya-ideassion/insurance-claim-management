@@ -26,8 +26,8 @@ const checksOf = (alert) => alert.checks.map((c) => c.check).sort()
 describe('Beacon image forensics', () => {
   const forged = buildForgedBillPng(lossDate)
 
-  it('flags the seeded demo bill on all three checks', () => {
-    const alert = scanImage({
+  it('flags the seeded demo bill on all three checks', async () => {
+    const alert = await scanImage({
       buffer: forged,
       document: doc(),
       claim,
@@ -41,32 +41,32 @@ describe('Beacon image forensics', () => {
     expect(alert.evidence.join(' ')).toContain('Adobe Photoshop 25.4 (Windows)')
   })
 
-  it('ignores tiny placeholder files shared across claims', () => {
+  it('ignores tiny placeholder files shared across claims', async () => {
     const placeholder = encodeGrayPng(4, 4, new Uint8ClampedArray(16).fill(255))
     const dup = [{ claimNumber: 'HPC-2026-000001', documentId: '22222222-2222-4222-8222-222222222222', fileName: 'photos.jpg' }]
-    expect(scanImage({ buffer: placeholder, document: doc(), claim, duplicates: dup })).toBeNull()
+    expect(await scanImage({ buffer: placeholder, document: doc(), claim, duplicates: dup })).toBeNull()
   })
 
-  it('returns nothing for a plain image with no indicators', () => {
+  it('returns nothing for a plain image with no indicators', async () => {
     const plain = encodeGrayPng(40, 40, new Uint8ClampedArray(1600).fill(200))
-    expect(scanImage({ buffer: plain, document: doc(), claim })).toBeNull()
+    expect(await scanImage({ buffer: plain, document: doc(), claim })).toBeNull()
   })
 
-  it('does not flag a bill whose total matches the claim and is dated after the loss', () => {
+  it('does not flag a bill whose total matches the claim and is dated after the loss', async () => {
     const matching = { ...claim, estimated_loss: 48500, loss_date: new Date(Date.now() - 60 * DAY) }
-    const alert = scanImage({ buffer: forged, document: doc(), claim: matching })
+    const alert = await scanImage({ buffer: forged, document: doc(), claim: matching })
     // Editing software is still present; the OCR checks are not.
     expect(checksOf(alert)).toEqual(['EDITING_SOFTWARE'])
   })
 
-  it('still runs the metadata checks on WebP, which cannot be decoded locally', () => {
+  it('still runs the metadata checks on WebP, which cannot be decoded locally', async () => {
     const webp = Buffer.concat([Buffer.from('RIFF\0\0\0\0WEBPVP8X', 'latin1'), Buffer.from('<x:xmpmeta>Canva</x:xmpmeta>', 'latin1')])
-    const alert = scanImage({ buffer: webp, document: doc({ mime_type: 'image/webp' }), claim })
+    const alert = await scanImage({ buffer: webp, document: doc({ mime_type: 'image/webp' }), claim })
     expect(checksOf(alert)).toEqual(['EDITING_SOFTWARE'])
     expect(alert.ocr.read).toBe(false)
   })
 
-  it('reads XMP edit dates and generative-AI markers', () => {
+  it('reads XMP edit dates and generative-AI markers', async () => {
     const xmp = Buffer.from(
       '<x:xmpmeta xmp:CreateDate="2026-01-02T10:00:00Z" xmp:ModifyDate="2026-01-05T10:00:00Z" Iptc4xmpExt:DigitalSourceType="http://cv.iptc.org/newscodes/digitalsourcetype/trainedAlgorithmicMedia"/>',
       'latin1',
@@ -76,7 +76,7 @@ describe('Beacon image forensics', () => {
     expect(meta.aiMarkers.length).toBe(1)
   })
 
-  it('reads a capture date whatever byte follows it (a PNG chunk CRC sits right after)', () => {
+  it('reads a capture date whatever byte follows it (a PNG chunk CRC sits right after)', async () => {
     for (let b = 0; b < 256; b++) {
       if (b >= 0x30 && b <= 0x39) continue // a following digit would make it a different number
       const buf = Buffer.concat([Buffer.from('Creation Time\x002026:10:01 10:00:00', 'latin1'), Buffer.from([b, 1, 2, 3])])
@@ -84,11 +84,11 @@ describe('Beacon image forensics', () => {
     }
   })
 
-  it('does not treat the bare letters "AI" in binary data as a generative-AI marker', () => {
+  it('does not treat the bare letters "AI" in binary data as a generative-AI marker', async () => {
     expect(inspectMetadata(Buffer.from('\x00AI\x00Modified\x00', 'latin1')).aiMarkers).toEqual([])
   })
 
-  it('maps every check to a reason code', () => {
+  it('maps every check to a reason code', async () => {
     for (const codes of Object.values(CHECK_REASON_CODES)) expect(codes.length).toBeGreaterThan(0)
   })
 })
@@ -100,13 +100,13 @@ describe('Beacon claim-relevance check', () => {
   }
   const unrelated = textPng(['HAPPY BIRTHDAY PRIYA', 'SEE YOU AT THE PARTY', 'LOTS OF LOVE FROM ALL OF US', 'WE WILL MEET AT THE BEACH', 'BRING YOUR GUITAR AND SNACKS', 'HAVE A WONDERFUL YEAR AHEAD'])
 
-  it('uses a fixture large enough for the duplicate check to apply', () => {
+  it('uses a fixture large enough for the duplicate check to apply', async () => {
     expect(unrelated.length).toBeGreaterThanOrEqual(2048)
   })
   const dup = [{ claimNumber: 'HPC-2026-000110', documentId: '22222222-2222-4222-8222-222222222222', fileName: 'wallpaper.png' }]
 
-  it('marks readable text with nothing about a claim as an unnecessary document, not a duplicate fraud alert', () => {
-    const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'PROOF_OF_LOSS' }), claim, duplicates: dup })
+  it('marks readable text with nothing about a claim as an unnecessary document, not a duplicate fraud alert', async () => {
+    const alert = await scanImage({ buffer: unrelated, document: doc({ doc_type: 'PROOF_OF_LOSS' }), claim, duplicates: dup })
     expect(alert.relevance).toBe('IRRELEVANT')
     expect(alert.checks.map((c) => c.check)).toEqual(['IRRELEVANT_DOCUMENT'])
     // Worded for the type it was filed as, not one generic sentence.
@@ -118,23 +118,23 @@ describe('Beacon claim-relevance check', () => {
     expect(fraudChecksOf(alert)).toEqual([])
   })
 
-  it('keeps the seeded forged bill relevant (bill, total, Rs, a date)', () => {
-    const alert = scanImage({ buffer: buildForgedBillPng(lossDate), document: doc(), claim, duplicates: dup })
+  it('keeps the seeded forged bill relevant (bill, total, Rs, a date)', async () => {
+    const alert = await scanImage({ buffer: buildForgedBillPng(lossDate), document: doc(), claim, duplicates: dup })
     expect(alert.relevance).toBe('RELEVANT')
     expect(alert.checks.map((c) => c.check)).toContain('DUPLICATE_IMAGE')
   })
 
-  it('does not judge photos: a camera photo with no text still gets the duplicate check', () => {
+  it('does not judge photos: a camera photo with no text still gets the duplicate check', async () => {
     // A camera original carries a capture date; one after the loss raises nothing by itself.
     const cameraPhoto = withPngText(unrelated, 'DateTimeOriginal', exifDate(new Date(lossDate.getTime() + DAY)))
-    const alert = scanImage({ buffer: cameraPhoto, document: doc({ doc_type: 'PHOTOS' }), claim, duplicates: dup })
+    const alert = await scanImage({ buffer: cameraPhoto, document: doc({ doc_type: 'PHOTOS' }), claim, duplicates: dup })
     expect(alert.relevance).toBe('UNKNOWN')
     expect(alert.checks.map((c) => c.check)).toEqual(['DUPLICATE_IMAGE'])
   })
 
-  it('judges a screen capture filed as a photo like any document', () => {
+  it('judges a screen capture filed as a photo like any document', async () => {
     // A PNG with no camera data: a screenshot, not a photograph of the loss.
-    const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'PHOTOS', file_name: 'image _3_.png' }), claim })
+    const alert = await scanImage({ buffer: unrelated, document: doc({ doc_type: 'PHOTOS', file_name: 'image _3_.png' }), claim })
     expect(alert.relevance).toBe('IRRELEVANT')
     expect(alert.checks.map((c) => c.check)).toEqual(['IRRELEVANT_DOCUMENT'])
     expect(alert.relevanceReason).toBe('SCREEN_CAPTURE')
@@ -144,17 +144,17 @@ describe('Beacon claim-relevance check', () => {
     expect(isFraudAlert(alert)).toBe(false)
   })
 
-  it('keeps a screen capture of a genuine bill filed as a photo relevant', () => {
-    const alert = scanImage({ buffer: buildForgedBillPng(lossDate), document: doc({ doc_type: 'PHOTOS', file_name: 'Screenshot_bill.png' }), claim })
+  it('keeps a screen capture of a genuine bill filed as a photo relevant', async () => {
+    const alert = await scanImage({ buffer: buildForgedBillPng(lossDate), document: doc({ doc_type: 'PHOTOS', file_name: 'Screenshot_bill.png' }), claim })
     expect(alert?.relevance ?? 'RELEVANT').not.toBe('IRRELEVANT')
   })
 
-  it('still does not judge ID proofs, even as screenshots (a DigiLocker capture is a valid ID copy)', () => {
-    const alert = scanImage({ buffer: unrelated, document: doc({ doc_type: 'ID_PROOF', file_name: 'Screenshot_aadhaar.png' }), claim })
+  it('still does not judge ID proofs, even as screenshots (a DigiLocker capture is a valid ID copy)', async () => {
+    const alert = await scanImage({ buffer: unrelated, document: doc({ doc_type: 'ID_PROOF', file_name: 'Screenshot_aadhaar.png' }), claim })
     expect(alert?.relevance ?? 'UNKNOWN').toBe('UNKNOWN')
   })
 
-  it('recognises screen captures by file name, metadata or a PNG without camera data', () => {
+  it('recognises screen captures by file name, metadata or a PNG without camera data', async () => {
     const none = { earliestCaptureDate: null }
     const shot = { earliestCaptureDate: new Date() }
     expect(looksLikeScreenCapture({ buffer: Buffer.alloc(16), mimeType: 'image/jpeg', fileName: 'Screenshot_20261224-161800_WhatsApp.jpg', meta: shot })).toBe(true)
@@ -164,7 +164,7 @@ describe('Beacon claim-relevance check', () => {
     expect(looksLikeScreenCapture({ buffer: Buffer.alloc(16), mimeType: 'image/jpeg', fileName: 'IMG_2041.jpg', meta: none })).toBe(false)
   })
 
-  it('counts the insured name, policy number or loss location as claim evidence', () => {
+  it('counts the insured name, policy number or loss location as claim evidence', async () => {
     const named = { ...claim, insured_name: 'Priya Raman' }
     expect(relevanceSignals('HAPPY BIRTHDAY PRIYA', { claim: named })).toContain('insured name')
     expect(relevanceSignals('ref HP-MOT-778812 attached', { policy: { external_policy_no: 'HP-MOT-778812' } })).toContain('policy number')
@@ -172,12 +172,12 @@ describe('Beacon claim-relevance check', () => {
     expect(relevanceSignals('LOTS OF LOVE')).toEqual([])
   })
 
-  it('treats a file it cannot open as unknown, not irrelevant', () => {
+  it('treats a file it cannot open as unknown, not irrelevant', async () => {
     expect(assessRelevance({ read: { text: '', hasTextLayer: false, reason: 'IMAGE_DECODE_FAILED' }, docType: 'INVOICE' }).status).toBe('UNKNOWN')
     expect(assessRelevance({ read: { text: '', hasTextLayer: false, reason: 'PDF_PARSE_FAILED' }, docType: 'INVOICE' }).status).toBe('UNKNOWN')
   })
 
-  it('never throws on malformed or arbitrary bytes', () => {
+  it('never throws on malformed or arbitrary bytes', async () => {
     const junk = [
       Buffer.alloc(0),
       Buffer.from('\x89PNG\r\n\x1a\nnot really a png at all, just bytes'.repeat(100), 'latin1'),
@@ -186,14 +186,14 @@ describe('Beacon claim-relevance check', () => {
     ]
     for (const buffer of junk) {
       for (const mime of ['image/png', 'image/jpeg', 'image/webp']) {
-        expect(() => scanImage({ buffer, document: doc({ mime_type: mime, doc_type: 'INVOICE' }), claim, duplicates: dup })).not.toThrow()
+        await expect(scanImage({ buffer, document: doc({ mime_type: mime, doc_type: 'INVOICE' }), claim, duplicates: dup })).resolves.not.toBeUndefined()
       }
     }
-    expect(readFileText(Buffer.from('%PDF-1.4 garbage with no objects'), 'application/pdf').hasTextLayer).toBe(false)
+    expect((await readFileText(Buffer.from('%PDF-1.4 garbage with no objects'), 'application/pdf')).hasTextLayer).toBe(false)
   })
 
-  it('reads stored alerts from before the relevance check as fraud alerts', () => {
-    const old = { ...scanImage({ buffer: buildForgedBillPng(lossDate), document: doc(), claim }) }
+  it('reads stored alerts from before the relevance check as fraud alerts', async () => {
+    const old = { ...(await scanImage({ buffer: buildForgedBillPng(lossDate), document: doc(), claim })) }
     delete old.relevance
     const parsed = imageFraudAlertSchema.parse(old)
     expect(parsed.relevance).toBe('RELEVANT')

@@ -7,7 +7,8 @@
   "functions": {
     "api/index.js": {
       "maxDuration": 300,
-      "memory": 1024
+      "memory": 1024,
+      "includeFiles": "node_modules/{tesseract.js,tesseract.js-core,@tesseract.js-data/eng,wasm-feature-detect,zlibjs,bmp-js,is-url,node-fetch,whatwg-url,tr46,webidl-conversions,regenerator-runtime,idb-keyval}/**"
     }
   },
   "rewrites": [

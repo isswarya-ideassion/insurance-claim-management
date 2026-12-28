@@ -438,11 +438,19 @@ function subrogation(input) {
 // guesses what is not, and says so when a file cannot be read.
 const EXTRACT_KEYS = EXTRACTABLE_CLAIM_FIELDS.map((f) => f.key)
 
-function intakeParser(input) {
+/**
+ * Beacon's own field reading, exported so the extraction service can fall back
+ * to it when a model provider fails or returns nothing.
+ */
+export function readDocumentFields(input) {
+  return intakeParser(input)
+}
+
+async function intakeParser(input) {
   const { data, mimeType, docTypeLabel, claimType, imageForensics = [] } = input
   let read
   try {
-    read = data ? readFileText(Buffer.from(data, 'base64'), mimeType) : { text: '', hasTextLayer: false, reason: null }
+    read = data ? await readFileText(Buffer.from(data, 'base64'), mimeType) : { text: '', hasTextLayer: false, reason: null }
   } catch {
     read = { text: '', hasTextLayer: false, reason: 'READ_FAILED' }
   }
@@ -463,8 +471,11 @@ function intakeParser(input) {
 
   // Values from a real text layer are firmer than OCR'd ones. Both stay below the
   // 0.8 bar, so a person confirms every value against the source.
-  const firm = read.source === 'OCR' ? 0.6 : 0.7
-  const loose = read.source === 'OCR' ? 0.3 : 0.4
+  const ocr = read.source === 'OCR' || read.source === 'PDF_OCR'
+  // A scan OCR was unsure of (small, faint or noisy): every value is a weak suggestion.
+  const shaky = ocr && (read.ocrConfidence ?? 1) < 0.75
+  const firm = shaky ? 0.3 : ocr ? 0.6 : 0.7
+  const loose = ocr ? 0.3 : 0.4
   const { identifiers, fields: found } = extractIndianFields(read.text)
   for (const key of EXTRACT_KEYS) {
     const raw = found[key]
@@ -483,7 +494,8 @@ function intakeParser(input) {
     fields.affected_asset = { value: `Vehicle ${vehicle.value}`, confidence: loose, page: null, quote: vehicle.value }
   }
 
-  const notes = [forensicsNote, `Read by Beacon from the ${read.source === 'OCR' ? 'image using our own OCR' : "PDF's text layer"}; no language model was used.`].filter(Boolean)
+  const how = read.source === 'OCR' ? 'image using OCR' : read.source === 'PDF_OCR' ? "PDF's scanned pages using OCR" : "PDF's text layer"
+  const notes = [forensicsNote, `Read by Beacon from the ${how}; no language model was used.`].filter(Boolean)
   // PIN codes are left out: any six digits match, including ones inside a policy number.
   const shown = identifiers.filter((i) => i.type !== 'pincode')
   if (shown.length) notes.push(`Identifiers found: ${shown.map((i) => `${i.label} ${i.value}`).join(', ')}.`)
@@ -580,7 +592,7 @@ export function createBeaconProvider({ aiError }) {
         )
       }
       const started = Date.now()
-      const data = handler(input ?? {})
+      const data = await handler(input ?? {})
       return {
         data,
         model: `beacon/${agent}`,

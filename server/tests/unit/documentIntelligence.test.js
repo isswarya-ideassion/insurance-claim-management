@@ -138,8 +138,8 @@ describe('Indian field extraction', () => {
 
   it('extracts labelled references and the loss date together', () => {
     const { fields } = extractIndianFields(GARAGE_ESTIMATE)
-    expect(fields.policy_number).toBe('HP-MOT-889211')
-    expect(fields.invoice_number).toBe('SAW/2026/0417')
+    expect(fields.policy_number.value).toBe('HP-MOT-889211')
+    expect(fields.invoice_number.value).toBe('SAW/2026/0417')
     expect(fields.loss_date.value).toBe('2026-03-14')
     expect(fields.estimated_loss.value).toBe(44_073)
   })

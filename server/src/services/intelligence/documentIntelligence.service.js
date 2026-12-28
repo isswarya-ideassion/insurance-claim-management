@@ -1,10 +1,12 @@
 import { EXTRACTABLE_CLAIM_FIELDS } from '../../../../shared/constants.js'
 import { classify, crossValidate, trainNaiveBayes } from './naiveBayes.js'
 import { extractIndianFields, maskAadhaar } from './indianFields.js'
-import { extractPdfText } from './pdfText.js'
+import { createHash } from 'node:crypto'
+import { extractPdfImages, extractPdfText } from './pdfText.js'
 import { decodeImage } from './vision/imageCodec.js'
 import { assessQuality, prepareDocument } from './vision/preprocess.js'
 import { recognize } from './vision/ocr.js'
+import { ocrImageFile } from './vision/ocrEngine.js'
 
 /**
  * Document intelligence for the Document Reviewer queue.
@@ -24,7 +26,7 @@ export const CLASSIFIER_NAME = 'document-classifier'
 export const CONFIDENT_ENOUGH = 0.65
 /** Fewer labelled documents than this and cross-validation is meaningless. */
 export const MIN_TRAINING_DOCS = 30
-/** Below this mean glyph-match margin, OCR output is not treated as text. */
+/** Below this mean glyph-match margin, built-in OCR output is not treated as text. */
 export const OCR_MIN_CONFIDENCE = 0.4
 
 const EXTRACTABLE_KEYS = new Set(EXTRACTABLE_CLAIM_FIELDS.map((f) => f.key))
@@ -33,46 +35,107 @@ const EXTRACTABLE_KEYS = new Set(EXTRACTABLE_CLAIM_FIELDS.map((f) => f.key))
 export function unreadableMessage(reason, quality) {
   const MESSAGES = {
     IMAGE_UNREADABLE: `This photograph cannot be read: ${(quality?.issues ?? []).join(', ').toLowerCase() || 'quality too poor'}. Ask for a clearer picture.`,
-    OCR_LOW_CONFIDENCE: 'The text in this image does not match any trained typeface closely enough to read. Review it by eye.',
+    OCR_LOW_CONFIDENCE: 'No clear printed text could be read from this image. It may be blurry, blank, handwritten, or a photograph rather than a document. Review it by eye.',
     IMAGE_DECODE_FAILED: 'This image could not be decoded. Ask for it as a PNG or JPEG.',
-    SCANNED_NEEDS_OCR: 'This PDF is a scan with no text layer. Review it by eye.',
+    SCANNED_NEEDS_OCR: 'This PDF is a scan and its pages could not be read clearly. Review it by eye.',
     PDF_PARSE_FAILED: 'This PDF is damaged or in a form Beacon cannot open. Review it by eye, or ask for it again.',
   }
   return MESSAGES[reason] ?? 'This document could not be read automatically. Review it by eye.'
 }
 
 /**
- * Reads the text out of a file's bytes: the text layer of a PDF, or our own
- * OCR for an image. Synchronous and dependency-free, so it serves both the
- * reviewer screen and the Beacon extraction rule.
+ * The built-in reader is exact on text in its own template font (the seeded
+ * demo bills) and near 0.3 on anything else. At or above this it is trusted
+ * over a weak Tesseract reading.
  */
-export function readFileText(buffer, mimeType) {
-  if (mimeType !== 'application/pdf') {
-    // Images go through our own vision pipeline: decode, assess readability,
-    // straighten, then recognise. A photograph too blurry or too dark to read
-    // is reported as such rather than run through OCR to produce confident
-    // nonsense.
+const BUILTIN_TRUSTED = 0.6
+
+/** Below this Tesseract confidence (0..1), OCR output is not treated as text. */
+export const TESSERACT_MIN_CONFIDENCE = 0.55
+/** Fewer letters and digits than this is a logo or a stamp, not a document. */
+const MIN_TEXT_CHARS = 16
+/** Scanned PDF pages OCR'd per file: bounds the time one upload can take. */
+const MAX_SCANNED_PAGES = 4
+
+const alnum = (s) => (String(s).match(/[\p{L}\p{N}]/gu) || []).length
+
+/** The built-in template reader: kept as the fallback when tesseract.js cannot run. */
+function builtinOcr(image, quality) {
+  const prepared = prepareDocument(image.gray, image.width, image.height)
+  const ocr = recognize(prepared.binary, prepared.width, prepared.height)
+  return {
+    text: maskAadhaar(ocr.text),
+    // Below this, the glyphs do not resemble the trained templates closely
+    // enough to treat the output as text.
+    hasTextLayer: ocr.meanConfidence >= OCR_MIN_CONFIDENCE && ocr.text.length >= 16,
+    source: 'OCR',
+    engine: 'builtin',
+    ocrConfidence: ocr.meanConfidence,
+    quality,
+    reason: ocr.meanConfidence < OCR_MIN_CONFIDENCE ? 'OCR_LOW_CONFIDENCE' : null,
+  }
+}
+
+/**
+ * OCR for one image file. Tesseract (neural, WebAssembly) reads it; the
+ * built-in template reader takes over only when Tesseract cannot run here, or
+ * when OCR_ENGINE=builtin. A photograph too blurry or dark to read is reported
+ * with its quality issues instead of producing confident nonsense.
+ */
+async function readImageText(buffer) {
+  // Decoded only when needed: to report why a picture cannot be read, or for the built-in reader.
+  let decoded
+  const image = () => {
+    if (decoded === undefined) {
+      try {
+        const img = decodeImage(buffer)
+        decoded = { img, quality: assessQuality(img.gray, img.width, img.height) }
+      } catch {
+        decoded = null
+      }
+    }
+    return decoded
+  }
+  const unreadableReason = () => (image() && !image().quality.readable ? 'IMAGE_UNREADABLE' : 'OCR_LOW_CONFIDENCE')
+
+  if (process.env.OCR_ENGINE !== 'builtin') {
     try {
-      const image = decodeImage(buffer)
-      const quality = assessQuality(image.gray, image.width, image.height)
-      if (!quality.readable) return { text: '', hasTextLayer: false, reason: 'IMAGE_UNREADABLE', quality }
-      const prepared = prepareDocument(image.gray, image.width, image.height)
-      const ocr = recognize(prepared.binary, prepared.width, prepared.height)
+      const ocr = await ocrImageFile(buffer, {
+        beforeRetry: () => {
+          const d = image()
+          if (!d || !d.quality.readable) return null
+          const own = builtinOcr(d.img, d.quality)
+          return own.hasTextLayer && own.ocrConfidence >= BUILTIN_TRUSTED ? { builtin: own } : null
+        },
+      })
+      if (ocr.builtin) return ocr.builtin
+      const text = maskAadhaar(ocr.text.replace(/[ \t]+\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim())
+      const readable = ocr.confidence >= TESSERACT_MIN_CONFIDENCE && alnum(text) >= MIN_TEXT_CHARS
       return {
-        text: maskAadhaar(ocr.text),
-        // Below this, the glyphs do not resemble the trained templates closely
-        // enough to treat the output as text — most often an unfamiliar
-        // typeface or handwriting.
-        hasTextLayer: ocr.meanConfidence >= OCR_MIN_CONFIDENCE && ocr.text.length >= 16,
+        text,
+        hasTextLayer: readable,
         source: 'OCR',
-        ocrConfidence: ocr.meanConfidence,
-        quality,
-        reason: ocr.meanConfidence < OCR_MIN_CONFIDENCE ? 'OCR_LOW_CONFIDENCE' : null,
+        engine: 'tesseract',
+        ocrConfidence: Math.round(ocr.confidence * 1000) / 1000,
+        rotation: ocr.rotation,
+        quality: readable ? null : image()?.quality ?? null,
+        reason: readable ? null : unreadableReason(),
       }
     } catch (err) {
-      return { text: '', hasTextLayer: false, reason: 'IMAGE_DECODE_FAILED', error: err.message }
+      if (err.code !== 'OCR_UNAVAILABLE') {
+        if (!image()) return { text: '', hasTextLayer: false, source: 'OCR', reason: 'IMAGE_DECODE_FAILED', error: err.message }
+        return { text: '', hasTextLayer: false, source: 'OCR', quality: image().quality, reason: unreadableReason(), error: err.message }
+      }
+      // Engine unavailable: fall through to the built-in reader.
     }
   }
+  if (!image()) return { text: '', hasTextLayer: false, source: 'OCR', reason: 'IMAGE_DECODE_FAILED' }
+  const { img, quality } = image()
+  if (!quality.readable) return { text: '', hasTextLayer: false, source: 'OCR', engine: 'builtin', reason: 'IMAGE_UNREADABLE', quality }
+  return builtinOcr(img, quality)
+}
+
+async function readPdfText(buffer) {
   let parsed
   try {
     parsed = extractPdfText(buffer)
@@ -82,15 +145,74 @@ export function readFileText(buffer, mimeType) {
     return { text: '', hasTextLayer: false, pages: 0, source: 'PDF_TEXT', reason: 'PDF_PARSE_FAILED', error: err.message }
   }
   const { text, hasTextLayer, pages } = parsed
-  return {
+  if (hasTextLayer) {
     // Masked before it is returned or stored: an Aadhaar in a document must
     // not spread into logs, proposals or the UI.
-    text: maskAadhaar(text),
-    hasTextLayer,
-    pages,
-    source: 'PDF_TEXT',
-    reason: hasTextLayer ? null : 'SCANNED_NEEDS_OCR',
+    return { text: maskAadhaar(text), hasTextLayer, pages, source: 'PDF_TEXT', reason: null }
   }
+
+  // No text layer: a scan. OCR the page images it carries.
+  let images = []
+  try {
+    images = extractPdfImages(buffer, { limit: MAX_SCANNED_PAGES })
+  } catch {
+    images = []
+  }
+  const read = []
+  for (const img of images) read.push(await readImageText(img.data))
+  const good = read.filter((r) => r.hasTextLayer)
+  if (good.length) {
+    const ocrText = good.map((r) => r.text).join('\n\n')
+    return {
+      text: ocrText,
+      hasTextLayer: true,
+      pages,
+      source: 'PDF_OCR',
+      engine: good[0].engine,
+      ocrConfidence: Math.round((good.reduce((s, r) => s + (r.ocrConfidence ?? 0), 0) / good.length) * 1000) / 1000,
+      reason: null,
+    }
+  }
+  return { text: maskAadhaar(text), hasTextLayer: false, pages, source: 'PDF_TEXT', reason: 'SCANNED_NEEDS_OCR' }
+}
+
+/** Recent readings by file hash: one upload is read by forensics, relevance and extraction. */
+const READ_CACHE = new Map()
+const READ_CACHE_SIZE = 48
+
+/**
+ * Reads the text out of a file's bytes: the text layer of a PDF (or OCR of
+ * its page images when it is a scan), or OCR for an image. Never throws.
+ *
+ * @returns {Promise<{ text: string, hasTextLayer: boolean, source: string, reason: string|null,
+ *   pages?: number, engine?: string, ocrConfidence?: number, quality?: object }>}
+ */
+export async function readFileText(buffer, mimeType) {
+  if (!Buffer.isBuffer(buffer)) buffer = Buffer.from(buffer ?? [])
+  const key = `${mimeType}:${createHash('sha256').update(buffer).digest('hex')}`
+  let pending = READ_CACHE.get(key)
+  if (pending) {
+    // Refresh its place in the LRU order.
+    READ_CACHE.delete(key)
+    READ_CACHE.set(key, pending)
+  } else {
+    pending = (mimeType === 'application/pdf' ? readPdfText(buffer) : readImageText(buffer)).catch((err) => ({
+      text: '',
+      hasTextLayer: false,
+      source: mimeType === 'application/pdf' ? 'PDF_TEXT' : 'OCR',
+      reason: mimeType === 'application/pdf' ? 'PDF_PARSE_FAILED' : 'IMAGE_DECODE_FAILED',
+      error: err.message,
+    }))
+    READ_CACHE.set(key, pending)
+    if (READ_CACHE.size > READ_CACHE_SIZE) READ_CACHE.delete(READ_CACHE.keys().next().value)
+  }
+  const result = await pending
+  return { ...result }
+}
+
+/** Empties the reading cache (tests). */
+export function clearReadCache() {
+  READ_CACHE.clear()
 }
 
 /** Reads a stored document and returns its text layer. */
@@ -103,7 +225,7 @@ export async function documentText(db, documentId) {
     [documentId],
   )
   if (!row) return null
-  return { id: row.id, docType: row.doc_type, fileName: row.file_name, ...readFileText(Buffer.from(row.content), row.mime_type) }
+  return { id: row.id, docType: row.doc_type, fileName: row.file_name, ...(await readFileText(Buffer.from(row.content), row.mime_type)) }
 }
 
 async function labelledCorpus(db) {

@@ -485,7 +485,7 @@ async function relevanceOf(deps, document, claim, run) {
   try {
     const policy = claim.policy_id ? await deps.db.findById('policies', claim.policy_id) : null
     const buffer = await deps.storage.get(document.storage_key)
-    const r = assessRelevance({ read: readFileText(buffer, document.mime_type), docType: document.doc_type, claim, policy })
+    const r = assessRelevance({ read: await readFileText(buffer, document.mime_type), docType: document.doc_type, claim, policy })
     return { status: r.status, detail: r.detail || null, reason: r.reason ?? null }
   } catch {
     return { status: RELEVANCE.UNKNOWN, detail: 'The file could not be read, so its relevance was not judged.' }

@@ -248,7 +248,7 @@ function billDateFromText(text) {
 }
 
 /** OCR the image and compare its total and date with the claim. */
-export function inspectText(buffer, mimeType, claim) {
+export async function inspectText(buffer, mimeType, claim) {
   // `text` is what OCR read (already Aadhaar-masked). It feeds the relevance
   // check and is never stored in the alert.
   const unread = (note, reason) => ({ read: false, amount: null, billDate: null, note, findings: [], text: '', textRead: { text: '', hasTextLayer: false, reason } })
@@ -260,7 +260,7 @@ export function inspectText(buffer, mimeType, claim) {
   }
   let read
   try {
-    read = readFileText(buffer, mimeType)
+    read = await readFileText(buffer, mimeType)
   } catch {
     return unread('The image could not be read; the printed text was not checked.', 'READ_FAILED')
   }
@@ -321,7 +321,7 @@ function riskLevelFor(checks) {
  * right action is to reject it, not to flag fraud. Any metadata indicators are
  * listed in its evidence for the record.
  */
-export function scanImage({ buffer, document, claim, policy = null, duplicates = [], now = new Date() }) {
+export async function scanImage({ buffer, document, claim, policy = null, duplicates = [], now = new Date() }) {
   const sha = sha256Hex(buffer)
   const checks = []
   const lossDay = claim.loss_date ? dayStart(claim.loss_date) : null
@@ -382,7 +382,7 @@ export function scanImage({ buffer, document, claim, policy = null, duplicates =
   // Check 3 — OCR total and date against the claim.
   let ocr
   try {
-    ocr = inspectText(buffer, document.mime_type, claim)
+    ocr = await inspectText(buffer, document.mime_type, claim)
   } catch {
     ocr = { read: false, amount: null, billDate: null, note: 'The image could not be read; the printed text was not checked.', findings: [], textRead: { text: '', hasTextLayer: false, reason: 'READ_FAILED' } }
   }
@@ -512,7 +512,7 @@ export async function scanClaimImages(db, claim, { documentId = null, now = new 
     try {
       const buffer = Buffer.from(row.content)
       const duplicates = buffer.length >= MIN_DUPLICATE_BYTES ? await findDuplicateImages(db, sha256Hex(buffer), claim.id) : []
-      const alert = scanImage({ buffer, document: row, claim, policy, duplicates, now })
+      const alert = await scanImage({ buffer, document: row, claim, policy, duplicates, now })
       if (alert) alerts.push(alert)
     } catch {
       // A malformed file yields no alert rather than failing the whole scan.

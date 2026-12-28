@@ -5,7 +5,7 @@ import { useAuth } from '@/context/AuthContext.js'
 import { Button } from '@/components/ui/button.js'
 import { Skeleton, Tooltip } from '@/components/ui/misc.js'
 import { AiBadge } from '@/components/automation/AutomationComponents.js'
-import { formatDateTime, formatMoney } from '@/utils/format.js'
+import { formatDate, formatDateTime, formatMoney } from '@/utils/format.js'
 import { cn } from '@/lib/utils.js'
 import { UnnecessaryDocumentNotice, isIrrelevant } from '@/components/automation/UnnecessaryDocumentNotice.js'
 
@@ -43,6 +43,7 @@ export function RescanButton({ onClick, loading, disabled, label = 'Re-scan with
 
 function fieldText(f) {
   if (f.key === 'loss_date') return formatDateTime(f.value)
+  if (f.key === 'document_date') return formatDate(f.value)
   if (f.key === 'estimated_loss') return formatMoney(f.value)
   return String(f.value)
 }
