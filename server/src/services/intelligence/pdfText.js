@@ -44,7 +44,76 @@ function decodeLiteral(raw) {
   return out
 }
 
-/** Pulls every content stream out of the file, inflating the compressed ones. */
+/** ASCII85 (PDF flavour): optional "<~", "z" for four zero bytes, ends at "~>". */
+function decodeAscii85(bytes) {
+  let text = bytes.toString('latin1')
+  const endMark = text.indexOf('~>')
+  if (endMark !== -1) text = text.slice(0, endMark)
+  text = text.replace(/^\s*<~/, '').replace(/\s+/g, '')
+  const out = []
+  let group = []
+  const flush = (count) => {
+    let value = 0
+    for (let k = 0; k < 5; k += 1) value = value * 85 + ((group[k] ?? 84))
+    const word = [(value >>> 24) & 255, (value >>> 16) & 255, (value >>> 8) & 255, value & 255]
+    out.push(...word.slice(0, count))
+    group = []
+  }
+  for (const ch of text) {
+    if (ch === 'z' && group.length === 0) {
+      out.push(0, 0, 0, 0)
+      continue
+    }
+    const code = ch.charCodeAt(0) - 33
+    if (code < 0 || code > 84) throw new Error('Invalid ASCII85 data')
+    group.push(code)
+    if (group.length === 5) flush(4)
+  }
+  if (group.length > 1) flush(group.length - 1)
+  return Buffer.from(out)
+}
+
+/** ASCIIHex: pairs of hex digits, whitespace ignored, ends at ">" (an odd last digit is padded with 0). */
+function decodeAsciiHex(bytes) {
+  let hex = bytes.toString('latin1')
+  const endMark = hex.indexOf('>')
+  if (endMark !== -1) hex = hex.slice(0, endMark)
+  hex = hex.replace(/[^0-9a-fA-F]/g, '')
+  if (hex.length % 2) hex += '0'
+  return Buffer.from(hex, 'hex')
+}
+
+function inflate(bytes) {
+  try {
+    return inflateSync(bytes)
+  } catch {
+    return unzipSync(bytes)
+  }
+}
+
+/** Filters that can carry text, by full name and the inline-image abbreviations. */
+const DECODERS = {
+  FlateDecode: inflate,
+  Fl: inflate,
+  ASCII85Decode: decodeAscii85,
+  A85: decodeAscii85,
+  ASCIIHexDecode: decodeAsciiHex,
+  AHx: decodeAsciiHex,
+}
+
+/**
+ * The filter chain named in the stream dictionary, in the order to apply it.
+ * Only the dictionary immediately before the stream counts, so the last
+ * /Filter entry in the text before "stream" is the one that applies.
+ */
+function filtersOf(header) {
+  const entries = [...header.matchAll(/\/Filter\s*(?:\[([^\]]*)\]|\/([A-Za-z0-9]+))/g)]
+  const last = entries.at(-1)
+  if (!last) return []
+  return last[1] !== undefined ? [...last[1].matchAll(/\/([A-Za-z0-9]+)/g)].map((m) => m[1]) : [last[2]]
+}
+
+/** Pulls every content stream out of the file, decoding each one's filter chain. */
 function contentStreams(buffer) {
   const streams = []
   const latin1 = buffer.toString('latin1')
@@ -54,24 +123,19 @@ function contentStreams(buffer) {
     const start = match.index + match[0].length
     const end = latin1.indexOf('endstream', start)
     if (end === -1) continue
-    const slice = buffer.subarray(start, end)
-    // Only the dictionary immediately before the stream tells us the filter.
-    const header = latin1.slice(Math.max(0, match.index - 400), match.index)
-    if (/\/FlateDecode/.test(header)) {
-      try {
-        streams.push(inflateSync(slice).toString('latin1'))
-      } catch {
-        try {
-          streams.push(unzipSync(slice).toString('latin1'))
-        } catch {
-          // A stream we cannot inflate is skipped rather than failing the file;
-          // an image XObject lands here and legitimately has no text.
-        }
-      }
-    } else {
-      streams.push(slice.toString('latin1'))
-    }
     re.lastIndex = end
+    const header = latin1.slice(Math.max(0, match.index - 400), match.index)
+    const filters = filtersOf(header)
+    // Image-only encodings (DCT, JPX, CCITT, JBIG2...) never hold page text:
+    // skip them rather than scan their bytes for text operators.
+    if (filters.some((f) => !DECODERS[f])) continue
+    try {
+      let data = buffer.subarray(start, end)
+      for (const f of filters) data = DECODERS[f](data)
+      streams.push(data.toString('latin1'))
+    } catch {
+      // A stream we cannot decode is skipped rather than failing the file.
+    }
   }
   return streams
 }

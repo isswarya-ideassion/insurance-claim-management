@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { readFileText } from './documentIntelligence.service.js'
 import { extractAmount, parseIndianDate } from './indianFields.js'
-import { IRRELEVANT_EVIDENCE, IRRELEVANT_TITLE, RELEVANCE, RELEVANCE_STATUSES, assessRelevance } from './documentRelevance.js'
+import { RELEVANCE, RELEVANCE_STATUSES, assessRelevance, irrelevantVerdict } from './documentRelevance.js'
+import { RELEVANCE_REASONS, RELEVANCE_REASON_VALUES } from '../../../../shared/beaconCopy.js'
 
 /**
  * Beacon image forensics — zero-cost, fully local checks on claim photos and
@@ -108,6 +109,8 @@ export const imageFraudAlertSchema = z.object({
   // Alerts stored before the relevance check have no field; they were all fraud alerts.
   relevance: z.enum(RELEVANCE_STATUSES).default(RELEVANCE.RELEVANT),
   relevanceDetail: z.string().max(300).nullable().optional(),
+  // Why the file was judged unrelated (shared/beaconCopy.js); absent on alerts stored before reasons.
+  relevanceReason: z.enum(RELEVANCE_REASON_VALUES).nullable().optional(),
   matchedClaimNumber: z.string().max(60).nullable(),
   matchedClaims: z
     .array(z.object({ claimNumber: z.string().max(60).nullable(), documentId: z.string().uuid(), fileName: z.string().max(300) }))
@@ -137,6 +140,22 @@ const dayStart = (d) => {
 }
 const rupees = (n) => `₹${Number(n).toLocaleString('en-IN', { maximumFractionDigits: 2 })}`
 const round3 = (n) => Math.round(n * 1000) / 1000
+
+/** Tools and OS labels that mark a file as a screen capture, in its name or metadata. */
+const SCREEN_CAPTURE_MARKERS = /screen ?shot|screen ?capture|snipping ?tool|sharex|greenshot|lightshot|snagit/i
+/** A screen capture filed as a photo is judged as a general document. */
+const SCREEN_CAPTURE_DOC_TYPE = 'OTHER'
+
+/**
+ * Whether an image is a screen capture rather than a camera photograph: named
+ * or tagged as a screenshot, or a PNG with no camera capture data (cameras
+ * write JPEG/HEIC with a capture date; screenshot tools write bare PNGs).
+ */
+export function looksLikeScreenCapture({ buffer, mimeType, fileName, meta }) {
+  if (SCREEN_CAPTURE_MARKERS.test(fileName || '')) return true
+  if (SCREEN_CAPTURE_MARKERS.test(metadataText(buffer))) return true
+  return mimeType === 'image/png' && !meta?.earliestCaptureDate
+}
 
 export const sha256Hex = (buffer) => createHash('sha256').update(buffer).digest('hex')
 
@@ -371,10 +390,18 @@ export function scanImage({ buffer, document, claim, policy = null, duplicates =
 
   // Relevance — is this claim evidence at all? A few-hundred-byte placeholder is not judged
   // (a small text image compresses to well under the duplicate floor, so that floor is too high here).
-  const relevance =
+  // Photos are exempt (a damage photo has no bill text), but a screen capture filed as
+  // a photo is not a photograph of the loss, so it is judged like any document.
+  const screenCapture =
+    document.doc_type === 'PHOTOS' && looksLikeScreenCapture({ buffer, mimeType: document.mime_type, fileName: document.file_name, meta })
+  let relevance =
     buffer.length >= MIN_RELEVANCE_BYTES
-      ? assessRelevance({ read: ocr.textRead, docType: document.doc_type, claim, policy })
+      ? assessRelevance({ read: ocr.textRead, docType: screenCapture ? SCREEN_CAPTURE_DOC_TYPE : document.doc_type, claim, policy })
       : { status: RELEVANCE.UNKNOWN }
+  // A photo is never flagged for missing text: the finding is that it is a screen capture.
+  if (screenCapture && relevance.status === RELEVANCE.IRRELEVANT) {
+    relevance = { ...relevance, ...irrelevantVerdict(document.doc_type, RELEVANCE_REASONS.SCREEN_CAPTURE) }
+  }
   if (relevance.status === RELEVANCE.IRRELEVANT) {
     // The duplicate match is dropped outright (the point of this check); other
     // indicators stay visible as notes but are not fraud indicators here.
@@ -382,11 +409,11 @@ export function scanImage({ buffer, document, claim, policy = null, duplicates =
     const irrelevant = {
       check: 'IRRELEVANT_DOCUMENT',
       code: CHECK_REASON_CODES.IRRELEVANT_DOCUMENT[0],
-      title: IRRELEVANT_TITLE,
+      title: relevance.title,
       severity: 'MEDIUM',
       // Firmer when Beacon read text and none of it was about a claim than when there was no legible text.
       confidence: ocr.textRead?.hasTextLayer ? 0.8 : 0.6,
-      evidence: IRRELEVANT_EVIDENCE,
+      evidence: relevance.evidence,
       matchedClaimNumber: null,
     }
     return imageFraudAlertSchema.parse({
@@ -399,9 +426,10 @@ export function scanImage({ buffer, document, claim, policy = null, duplicates =
       confidence: irrelevant.confidence,
       relevance: RELEVANCE.IRRELEVANT,
       relevanceDetail: relevance.detail,
+      relevanceReason: relevance.reason ?? null,
       matchedClaimNumber: null,
       matchedClaims: [],
-      evidence: [IRRELEVANT_EVIDENCE, relevance.detail, ...noted].filter(Boolean).slice(0, 20),
+      evidence: [relevance.evidence, relevance.detail, ...noted].filter(Boolean).slice(0, 20),
       checks: [irrelevant],
       ocr: { read: ocr.read, amount: ocr.amount, billDate: ocr.billDate, note: ocr.note },
       engine: IMAGE_FORENSICS_ENGINE,

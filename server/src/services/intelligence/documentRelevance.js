@@ -1,4 +1,5 @@
 import { extractAmount, parseIndianDate } from './indianFields.js'
+import { RELEVANCE_REASONS, beaconDocumentCopy } from '../../../../shared/beaconCopy.js'
 
 /*
  * Beacon claim-relevance check — is this upload evidence for the claim at all?
@@ -23,10 +24,14 @@ import { extractAmount, parseIndianDate } from './indianFields.js'
 export const RELEVANCE = Object.freeze({ RELEVANT: 'RELEVANT', IRRELEVANT: 'IRRELEVANT', UNKNOWN: 'UNKNOWN' })
 export const RELEVANCE_STATUSES = Object.values(RELEVANCE)
 
-export const IRRELEVANT_TITLE = 'Unnecessary / Unrelated Document'
-export const IRRELEVANT_EVIDENCE = 'Beacon AI found no invoice, medical, repair, or policy details matching this claim.'
-/** Rejection reason used by the one-click reject in the UI (also accepted by the review endpoint). */
-export const IRRELEVANT_REJECTION_REASON = 'Unnecessary / unrelated document flagged by Beacon AI'
+/**
+ * The stored verdict for an unrelated file: the reason plus wording specific to
+ * the type it was filed as (shared/beaconCopy.js, which the client also uses).
+ */
+export function irrelevantVerdict(docType, reason) {
+  const copy = beaconDocumentCopy({ docType, reason })
+  return { status: RELEVANCE.IRRELEVANT, reason, title: copy.title, evidence: copy.message, detail: copy.detail }
+}
 
 /** Document types that are photographs or identity documents by nature, or internal to staff. */
 export const RELEVANCE_NOT_ASSESSED_TYPES = ['PHOTOS', 'ID_PROOF', 'INVESTIGATION_EVIDENCE', 'COMPLIANCE_EVIDENCE', 'DENIAL_LETTER']
@@ -96,7 +101,7 @@ export function relevanceSignals(text, { claim = {}, policy = null } = {}) {
  * @returns {{ status, title, evidence, signals, detail }}
  */
 export function assessRelevance({ read, docType, claim = {}, policy = null }) {
-  const base = { title: null, evidence: null, signals: [], detail: null }
+  const base = { title: null, evidence: null, signals: [], detail: null, reason: null }
   if (RELEVANCE_NOT_ASSESSED_TYPES.includes(docType)) {
     return { ...base, status: RELEVANCE.UNKNOWN, detail: 'Photos, ID proofs and internal files are not judged for relevance.' }
   }
@@ -108,10 +113,7 @@ export function assessRelevance({ read, docType, claim = {}, policy = null }) {
   const signals = read.hasTextLayer ? relevanceSignals(read.text, { claim, policy }) : []
   if (signals.length) return { ...base, status: RELEVANCE.RELEVANT, signals }
 
-  const detail = read.hasTextLayer
-    ? 'Beacon read the text in this file, and none of it relates to an insurance claim.'
-    : read.reason === 'IMAGE_UNREADABLE'
-      ? 'No legible text: the image is blank, very dark or blurred. If it is a genuine bill or report, ask for a clearer copy.'
-      : 'No legible bill, report or form text was found in this file.'
-  return { ...base, status: RELEVANCE.IRRELEVANT, title: IRRELEVANT_TITLE, evidence: IRRELEVANT_EVIDENCE, detail }
+  // Text that was read but fits nothing, versus nothing legible to read at all.
+  const reason = read.hasTextLayer ? RELEVANCE_REASONS.UNRELATED_TEXT : RELEVANCE_REASONS.UNREADABLE
+  return { ...base, ...irrelevantVerdict(docType, reason) }
 }

@@ -74,7 +74,7 @@ export function DocumentAiScanPanel({ document, onRejected, className }) {
   return (
     <div className={cn('space-y-3', className)}>
     {unrelatedFile && (
-      <UnnecessaryDocumentNotice documentId={document.id} detail={run.result.relevance.detail} documentStatus={document.status} onRejected={onRejected} />
+      <UnnecessaryDocumentNotice documentId={document.id} docType={document.doc_type} reason={run.result.relevance.reason} detail={run.result.relevance.detail} documentStatus={document.status} onRejected={onRejected} />
     )}
     <section className="rounded-lg border border-violet-200 bg-violet-50/40 p-3" aria-label="What Beacon read from this document">
       <div className="flex items-center justify-between gap-2">

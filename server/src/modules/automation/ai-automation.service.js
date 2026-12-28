@@ -24,7 +24,8 @@ import { logger } from '../../config/logger.js'
 import { computeDocumentChecklist } from './reminders.service.js'
 import { imageAlertsForRun } from './image-alerts.service.js'
 import { IMAGE_FORENSICS_AGENT, imageFraudAlertsSchema, isImageMime } from '../../services/intelligence/imageForensics.service.js'
-import { IRRELEVANT_EVIDENCE, IRRELEVANT_TITLE, RELEVANCE, assessRelevance } from '../../services/intelligence/documentRelevance.js'
+import { RELEVANCE, assessRelevance, irrelevantVerdict } from '../../services/intelligence/documentRelevance.js'
+import { relevanceReasonOf } from '../../../../shared/beaconCopy.js'
 import { readFileText } from '../../services/intelligence/documentIntelligence.service.js'
 
 export const AI_DISCLAIMER =
@@ -275,10 +276,11 @@ function documentRelevanceFor(document, buffer, claim, policy, imageAlerts) {
     if (isImageMime(document.mime_type)) {
       const own = imageAlerts.find((a) => a.documentId === document.id)
       if (own?.relevance !== RELEVANCE.IRRELEVANT) return null
-      return { status: RELEVANCE.IRRELEVANT, title: IRRELEVANT_TITLE, evidence: IRRELEVANT_EVIDENCE, detail: own.relevanceDetail ?? null, signals: [] }
+      const reason = relevanceReasonOf({ reason: own.relevanceReason, detail: own.relevanceDetail })
+      return { ...irrelevantVerdict(document.doc_type, reason), signals: [] }
     }
     const r = assessRelevance({ read: readFileText(buffer, document.mime_type), docType: document.doc_type, claim, policy })
-    return { status: r.status, title: r.title, evidence: r.evidence, detail: r.detail, signals: r.signals }
+    return { status: r.status, reason: r.reason, title: r.title, evidence: r.evidence, detail: r.detail, signals: r.signals }
   } catch {
     return null
   }

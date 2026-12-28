@@ -22,8 +22,9 @@ import { Checkbox } from '@/components/ui/misc.js'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog.js'
 import { RequiredDocumentsChecklist } from '@/components/documents/DocumentList.js'
 import { UploadDocumentDialog } from '@/components/documents/DocumentDialogs.js'
+import { DraftDocumentsList, useDraftDocumentUploads } from '@/components/claims/DraftDocuments.js'
 import { StatusBadge } from '@/components/common/StatusBadge.js'
-import { formatDate, formatDateTime, formatFileSize, formatMoney, toDateTimeLocal } from '@/utils/format.js'
+import { formatDate, formatDateTime, formatMoney, toDateTimeLocal } from '@/utils/format.js'
 import { cn } from '@/lib/utils.js'
 
 const STEPS = [
@@ -103,6 +104,7 @@ export function NewClaimWizard({ draftId: initialDraftId, initialPolicy }) {
   const [uploadOpen, setUploadOpen] = useState(false)
   const [duplicate, setDuplicate] = useState(null)
   const [discardOpen, setDiscardOpen] = useState(false)
+  const draftUploads = useDraftDocumentUploads({ claimId: draftId, documents, setDocuments })
 
   const form = useForm({
   resolver: (values, context, options) => {
@@ -614,20 +616,13 @@ const medicalLabels = {
                   </Button>
                 </div>
                 <RequiredDocumentsChecklist required={required} documents={documents} />
-                {documents.length > 0 ? (
-                  <ul className="divide-y rounded-lg border">
-                    {documents.map((d) => (
-                      <li key={d.id} className="flex items-center justify-between gap-3 p-3 text-sm">
-                        <span className="min-w-0 truncate">
-                          <strong className="font-medium">{d.file_name}</strong> · {humanize(d.doc_type)} · {formatFileSize(d.size_bytes)}
-                        </span>
-                        <StatusBadge value={d.status} />
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">No documents uploaded yet.</p>
-                )}
+                <DraftDocumentsList
+                  documents={documents}
+                  uploads={draftUploads.uploads}
+                  removingIds={draftUploads.removingIds}
+                  onCancelUpload={draftUploads.cancelUpload}
+                  onRemoveDocument={draftUploads.removeDocument}
+                />
               </div>
             )}
 
@@ -745,10 +740,9 @@ const medicalLabels = {
           claimId={draftId}
           customer
           requiredDocTypes={required}
-          uploadedDocuments={documents}
-          onUploaded={async () => {
-      setDocuments(await documentsService.list(draftId))
-    }}
+          // Types already uploading are taken too, so the same slot is not filled twice.
+          uploadedDocuments={[...documents, ...draftUploads.uploads.filter((u) => u.status === 'UPLOADING').map((u) => ({ doc_type: u.docType, status: 'UPLOADING' }))]}
+          onSubmitFile={draftUploads.startUpload}
         />
       )}
 

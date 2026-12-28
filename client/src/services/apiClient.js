@@ -167,7 +167,8 @@ export const api = {
   patch: (path, body, opts) => request('PATCH', path, { ...opts, body }),
   put: (path, body, opts) => request('PUT', path, { ...opts, body }),
   delete: (path, opts) => request('DELETE', path, opts),
-  upload: (path, formData) => request('POST', path, { body: formData }),
+  // Pass { signal } to let the caller cancel an upload in progress.
+  upload: (path, formData, opts) => request('POST', path, { ...opts, body: formData }),
   // Downloads are never shared (each caller consumes its own body) but honour a signal like any GET.
   blob: async (path, params, { signal = ambientSignal } = {}) => {
     const res = await request('GET', path, { params, raw: true, signal })

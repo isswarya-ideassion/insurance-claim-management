@@ -11,6 +11,10 @@ export async function upload(req, res) {
   created(res, await service.uploadDocument(req.ctx, req.params.id, req.file, fields))
 }
 
+export async function remove(req, res) {
+  ok(res, await service.removeDraftDocument(req.ctx, req.params.id))
+}
+
 export async function download(req, res) {
   const { doc, buffer } = await service.downloadDocument(req.ctx, req.params.id, req.validatedQuery.version)
   const disposition = req.validatedQuery.disposition

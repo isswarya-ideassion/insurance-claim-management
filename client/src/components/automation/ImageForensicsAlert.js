@@ -83,6 +83,8 @@ export function ImageForensicsAlert({ alerts, accepted, onAccept, pending, docum
         <UnnecessaryDocumentNotice
           key={g.key}
           documentIds={g.documentIds}
+          docTypeById={g.docTypeById}
+          reason={g.reason}
           fileName={named ? groupLabel(g) : null}
           detail={g.detail}
           notes={g.notes}
