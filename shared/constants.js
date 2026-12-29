@@ -595,3 +595,52 @@ export const AUTOPILOT_ACTIONS = {
 
 /** Escalations raised because of fraud indicators (counted as "fraud alerts caught"). */
 export const AUTOPILOT_FRAUD_REASONS = ['IMAGE_FRAUD_ALERT', 'FRAUD_SIGNALS', 'FRAUD_RING', 'HIGH_RISK_PAYEE']
+
+// ---------------------------------------------------------------------------
+// Contact phone numbers (any country). Stored as "+<dial> <local>", e.g.
+// "+91 98765 43210" or "+44 7911123456". Plain Indian numbers saved before
+// country codes existed ("9876543210", "+919876543210") still parse as +91.
+// ---------------------------------------------------------------------------
+export const CONTACT_PHONE_MESSAGE = 'Enter a valid phone number (4 to 14 digits) for the selected country code'
+
+/** Splits a stored/typed phone string into { dialCode, localNumber } (digits only; never throws). */
+export function parseContactPhone(value, defaultDial = '91') {
+  const s = String(value ?? '').trim()
+  if (!s) return { dialCode: defaultDial, localNumber: '' }
+  const digitsOf = (x) => String(x).replace(/\D/g, '')
+  if (s.startsWith('+')) {
+    const spaced = /^\+(\d{1,4})[\s-]+(.*)$/.exec(s)
+    if (spaced) return { dialCode: spaced[1], localNumber: digitsOf(spaced[2]) }
+    const all = digitsOf(s)
+    if (all.startsWith('91')) return { dialCode: '91', localNumber: all.slice(2) }
+    if (all.length <= 4) return { dialCode: all, localNumber: '' }
+    // Unseparated international number: best guess at the dial-code length.
+    const len = all[0] === '1' || all[0] === '7' ? 1 : 2
+    return { dialCode: all.slice(0, len), localNumber: all.slice(len) }
+  }
+  const indian = indianMobileDigits(s)
+  if (indian) return { dialCode: '91', localNumber: indian }
+  return { dialCode: defaultDial, localNumber: digitsOf(s) }
+}
+
+/** Canonical stored form. India: "+91 98765 43210". Others: "+44 7911123456". No local number: "+44". */
+export function formatContactPhone({ dialCode, localNumber }) {
+  const dial = String(dialCode ?? '').replace(/\D/g, '')
+  const local = String(localNumber ?? '').replace(/\D/g, '')
+  if (!dial) return local
+  if (!local) return `+${dial}`
+  if (dial === '91' && local.length === 10) return `+91 ${local.slice(0, 5)} ${local.slice(5)}`
+  return `+${dial} ${local}`
+}
+
+/** An error message for an invalid phone number, or null when it is valid. */
+export function contactPhoneError(value) {
+  const { dialCode, localNumber } = parseContactPhone(value)
+  if (dialCode === '91') return /^[6-9]\d{9}$/.test(localNumber) ? null : INDIAN_MOBILE_MESSAGE
+  return /^\d{4,14}$/.test(localNumber) && dialCode.length + localNumber.length <= 15 ? null : CONTACT_PHONE_MESSAGE
+}
+
+/** The canonical stored phone number, or null when invalid or empty. */
+export function normalizeContactPhone(value) {
+  return value && contactPhoneError(value) === null ? formatContactPhone(parseContactPhone(value)) : null
+}

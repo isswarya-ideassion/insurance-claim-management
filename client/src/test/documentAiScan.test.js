@@ -34,7 +34,8 @@ describe('What Beacon read (Review Document modal)', () => {
     expect(screen.getAllByText(/12,000/).length).toBeGreaterThan(0)
     expect(screen.getByText('EST-2026-48299', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('Harbor Collision Works', { exact: false })).toBeInTheDocument()
-    expect(screen.getByText('Issued by (garage / hospital / vendor)')).toBeInTheDocument()
+    expect(screen.getByText('Garage / Workshop')).toBeInTheDocument()
+    expect(screen.queryByText(/hospital \/ vendor/)).not.toBeInTheDocument()
     expect(screen.getByText(/23 Dec 2026|Dec 23, 2026|23\/12\/2026/)).toBeInTheDocument()
     // Empty fields are left out; the empty-state message is not shown.
     expect(screen.queryByText('Insured name')).not.toBeInTheDocument()
@@ -51,8 +52,9 @@ describe('What Beacon read (Review Document modal)', () => {
     ensureExtraction.mockResolvedValue(runWith(matching()))
     renderPanel(doc)
     expect(await screen.findByText('Recommend: Accept')).toBeInTheDocument()
-    expect(screen.getByText(/Policy HP-MOT-100231, amount .*12,000\.00, and date match the claim\./)).toBeInTheDocument()
-    expect(screen.getByText(/22 Dec 2026/)).toBeInTheDocument()
+    expect(screen.getByText('Policy, amount and date match the claim.')).toBeInTheDocument()
+    expect(screen.getByText(/Policy HP-MOT-100231/)).toBeInTheDocument()
+    expect(screen.getByText(/Date 22 Dec 2026/)).toBeInTheDocument()
     expect(screen.queryByText(/5:30/)).not.toBeInTheDocument()
   })
 
@@ -63,8 +65,19 @@ describe('What Beacon read (Review Document modal)', () => {
     ensureExtraction.mockResolvedValue(runWith(fields))
     renderPanel(doc)
     expect(await screen.findByText('Recommend: Review carefully')).toBeInTheDocument()
-    expect(screen.getByText(/differs from the claimed/)).toBeInTheDocument()
-    expect(screen.getByText(/Low confidence .*Loss date/)).toBeInTheDocument()
+    expect(screen.getByText(/vs claimed/)).toBeInTheDocument()
+    expect(screen.getByText(/Verify readings \(60% confidence\)/)).toBeInTheDocument()
+    expect(screen.queryByText(/Low confidence/)).not.toBeInTheDocument()
+  })
+
+  it('accepts with "confirm readings" and tailored chips when only confidence is low', async () => {
+    ensureExtraction.mockResolvedValue(runWith([...matching().map((f) => ({ ...f, confidence: 0.7 })), field('document_number', 'Document number', 'EST-1'), field('document_date', 'Document date', '2026-12-23')]))
+    renderPanel(doc)
+    expect(await screen.findByText('Recommend: Accept (confirm readings)')).toBeInTheDocument()
+    expect(screen.getByText(/Total ₹12,000\.00/)).toBeInTheDocument()
+    expect(screen.getByText(/Verify readings \(70% confidence\)/)).toBeInTheDocument()
+    expect(screen.getByText(/Garage \/ Workshop not found/)).toBeInTheDocument()
+    expect(screen.getAllByText(/AI-generated/)).toHaveLength(1)
   })
 
   it('recommends Reject for an unrelated file', async () => {

@@ -33,83 +33,105 @@ export function formatDateOnly(value) {
   return dateOnly ? dateFmtUtc.format(d) : null
 }
 
+/** Document-type-specific check template: heading, smart field labels, extra rows. */
+const BILL_LABELS = { estimated_loss: 'Bill total', document_number: 'Bill / Invoice #', document_date: 'Bill date', vendor_name: 'Hospital / Provider', amount: 'Total' }
+const TEMPLATES = {
+  REPAIR_ESTIMATE: {
+    name: 'Repair estimate',
+    labels: { estimated_loss: 'Estimated repair total', document_number: 'Estimate #', document_date: 'Estimate date', vendor_name: 'Garage / Workshop', amount: 'Total' },
+    extras: ['document_number', 'document_date', 'vendor_name'],
+  },
+  PROOF_OF_LOSS: {
+    name: 'Proof of loss',
+    labels: { estimated_loss: 'Claimed amount', loss_location: 'Loss location', insured_name: 'Insured declaration / name', amount: 'Amount' },
+    extras: ['loss_location', 'insured_name'],
+  },
+  MEDICAL_REPORT: { name: 'Medical / hospital bill', labels: BILL_LABELS, extras: ['document_number', 'document_date', 'vendor_name'] },
+  INVOICE: { name: 'Medical / hospital bill', labels: BILL_LABELS, extras: ['document_number', 'document_date', 'vendor_name'] },
+}
+const DEFAULT_LABELS = { vendor_name: 'Issued by', amount: 'Amount' }
+
+/** Label for an extracted field, tailored to the document type. */
+export const fieldLabel = (docType, f) => TEMPLATES[docType]?.labels[f.key] ?? DEFAULT_LABELS[f.key] ?? f.label
+
+const chip = (tone, text) => ({ tone, text })
+
 /**
- * @returns {{ level: 'ACCEPT'|'REVIEW'|'REJECT', title: string, reason: string, checks: string[] } | null}
+ * @returns {{ level: 'ACCEPT'|'REVIEW'|'REJECT', title: string, heading: string|null, reason: string, chips: {tone:'ok'|'warn'|'bad', text:string}[] } | null}
  */
 export function beaconRecommendation({ document, run }) {
   if (!run) return null
   const result = run.result || {}
-  const isPhoto = document?.doc_type === 'PHOTOS'
+  const docType = document?.doc_type
+  const tpl = TEMPLATES[docType]
+  const heading = tpl ? `${tpl.name} check` : null
+  const isPhoto = docType === 'PHOTOS'
   const fields = result.fields || []
   const byKey = Object.fromEntries(fields.map((f) => [f.key, f]))
   const alerts = (result.imageFraudAlerts || []).filter((a) => !a.documentId || a.documentId === document?.id)
+  const out = (level, title, reason, chips = []) => ({ level, title, heading, reason, chips })
+  const label = (f) => fieldLabel(docType, f)
 
   // Reject: unreadable, unrelated, or high risk.
-  if (run.status === 'FAILED') {
-    return { level: REC.REJECT, title: 'Recommend: Reject', reason: 'Beacon could not read this document.', checks: [] }
-  }
+  if (run.status === 'FAILED') return out(REC.REJECT, 'Recommend: Reject', 'Beacon could not read this document.')
   if (result.relevance?.status === 'IRRELEVANT' || result.relevance?.relevance === 'IRRELEVANT') {
-    return { level: REC.REJECT, title: 'Recommend: Reject', reason: 'This file does not look like the document type it was filed as.', checks: [] }
+    return out(REC.REJECT, 'Recommend: Reject', 'This file does not look like the document type it was filed as.')
   }
-  const high = alerts.find((a) => a.riskLevel === 'HIGH')
-  if (high) {
-    return { level: REC.REJECT, title: 'Recommend: Reject', reason: 'Beacon image forensics found high-risk indicators on this file.', checks: [] }
-  }
+  if (alerts.some((a) => a.riskLevel === 'HIGH')) return out(REC.REJECT, 'Recommend: Reject', 'Beacon image forensics found high-risk indicators on this file.')
 
-  const checks = []
-  if (alerts.length) checks.push('Beacon image forensics raised an indicator on this file. Check it by eye.')
+  const chips = []
+  if (alerts.length) chips.push(chip('warn', 'Forensics indicator: check by eye'))
 
   if (isPhoto) {
     // A photo has no text fields to match; the forensics scan is the check.
-    if (checks.length) return { level: REC.REVIEW, title: 'Recommend: Review carefully', reason: 'Photo needs a closer look.', checks }
-    return { level: REC.ACCEPT, title: 'Recommend: Accept', reason: 'Photo looks valid.', checks: [] }
+    if (chips.length) return out(REC.REVIEW, 'Recommend: Review carefully', 'Photo needs a closer look.', chips)
+    return out(REC.ACCEPT, 'Recommend: Accept', 'Photo looks valid.')
   }
 
   const read = fields.filter(hasValue)
-  if (read.length === 0) {
-    return { level: REC.REVIEW, title: 'Recommend: Review carefully', reason: 'Beacon could not read any claim fields.', checks: [...checks, 'Read the document by eye; no values were extracted.'] }
-  }
+  if (read.length === 0) return out(REC.REVIEW, 'Recommend: Review carefully', 'Beacon could not read any claim fields.', [...chips, chip('bad', 'Nothing readable: check by eye')])
 
-  const matched = []
+  let bad = 0
+  const addBad = (text) => (bad++, chips.push(chip('bad', text)))
 
   const policy = byKey.policy_number
   if (hasValue(policy)) {
-    if (policy.matchesCurrent) matched.push(`Policy ${policy.value}`)
-    else checks.push(`Policy number ${policy.value} does not match the policy record${policy.currentValue ? ` (${policy.currentValue})` : ''}.`)
-  } else {
-    checks.push('Policy number was not found on the document.')
-  }
+    if (policy.matchesCurrent) chips.push(chip('ok', `Policy ${policy.value}`))
+    else addBad(`Policy ${policy.value} ≠ ${policy.currentValue || 'record'}`)
+  } else addBad('Policy number missing')
 
+  const amountLabel = tpl?.labels.amount ?? DEFAULT_LABELS.amount
   const amount = byKey.estimated_loss
   if (hasValue(amount)) {
     const claimed = Number(amount.currentValue)
     const stated = Number(amount.value)
-    if (!amount.valid) checks.push(`Amount "${amount.value}" is not a valid amount.`)
-    else if (!Number.isFinite(claimed) || claimed <= 0) matched.push(`amount ${formatMoney(stated)}`)
-    else if (Math.abs(stated - claimed) / claimed <= AMOUNT_TOLERANCE) matched.push(`amount ${formatMoney(stated)}`)
-    else checks.push(`Amount ${formatMoney(stated)} differs from the claimed ${formatMoney(claimed)} by more than 10%.`)
-  } else {
-    checks.push('Loss amount was not found on the document.')
-  }
+    if (!amount.valid) addBad(`${amountLabel} invalid`)
+    else if (!Number.isFinite(claimed) || claimed <= 0 || Math.abs(stated - claimed) / claimed <= AMOUNT_TOLERANCE) chips.push(chip('ok', `${amountLabel} ${formatMoney(stated)}`))
+    else addBad(`${amountLabel} ${formatMoney(stated)} vs claimed ${formatMoney(claimed)}`)
+  } else addBad(`${amountLabel} missing`)
 
   const date = byKey.loss_date
   if (hasValue(date)) {
-    if (!date.valid) checks.push(`Loss date: ${date.issue || 'not a valid date'}.`)
-    else if (date.currentValue && !date.matchesCurrent) checks.push('Loss date differs from the date on the claim.')
-    else matched.push('date')
-  } else {
-    checks.push('Loss date was not found on the document.')
+    const shown = formatDateOnly(date.value)
+    if (!date.valid) addBad(`Date invalid${date.issue ? `: ${date.issue}` : ''}`)
+    else if (date.currentValue && !date.matchesCurrent) addBad(`Date${shown ? ` ${shown}` : ''} ≠ claim date`)
+    else chips.push(chip('ok', `Date ${shown ?? 'matches'}`))
+  } else addBad('Date missing')
+
+  // Template rows beyond the three claim-matching checks: shown only when they need attention.
+  for (const key of tpl?.extras ?? []) {
+    const f = byKey[key]
+    if (!hasValue(f)) chips.push(chip('warn', `${label({ key, label: key })} not found`))
+    else if (f.valid === false) chips.push(chip('warn', `${label(f)}: ${f.issue || 'looks wrong'}`))
   }
 
-  for (const f of read) {
-    if (f.valid === false && !['policy_number', 'estimated_loss', 'loss_date'].includes(f.key)) checks.push(`${f.label}: ${f.issue || 'looks wrong'}.`)
-  }
-  const low = read.filter((f) => typeof f.confidence === 'number' && f.confidence < LOW_CONFIDENCE)
-  if (low.length) checks.push(`Low confidence (under ${pct(LOW_CONFIDENCE)}): ${low.map((f) => f.label).join(', ')}.`)
-  if ((result.notes || []).some((n) => /read by Beacon.s own rules instead/i.test(n))) checks.push('Read by Beacon’s fallback rules rather than the language model.')
+  const confidences = read.map((f) => f.confidence).filter((c) => typeof c === 'number' && c < LOW_CONFIDENCE)
+  const fallback = (result.notes || []).some((n) => /read by Beacon.s own rules instead/i.test(n))
+  const confirm = confidences.length > 0 || fallback
+  if (confidences.length) chips.push(chip('warn', `Verify readings (${pct(Math.min(...confidences))} confidence)`))
+  else if (fallback) chips.push(chip('warn', 'Verify readings (fallback reader)'))
 
-  if (checks.length) return { level: REC.REVIEW, title: 'Recommend: Review carefully', reason: 'Double-check:', checks }
-
-  const parts = matched.length > 1 ? `${matched.slice(0, -1).join(', ')}, and ${matched.at(-1)}` : matched[0]
-  return { level: REC.ACCEPT, title: 'Recommend: Accept', reason: `${parts} match the claim.`, checks: [] }
+  if (bad > 0 || alerts.length) return out(REC.REVIEW, 'Recommend: Review carefully', bad ? 'Some details do not match the claim.' : 'Photo evidence needs a closer look.', chips)
+  if (confirm) return out(REC.ACCEPT, 'Recommend: Accept (confirm readings)', 'Policy, amount and date match the claim; confirm the readings.', chips)
+  return out(REC.ACCEPT, 'Recommend: Accept', 'Policy, amount and date match the claim.', chips)
 }

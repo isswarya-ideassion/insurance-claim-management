@@ -1,18 +1,19 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { AnimatePresence, motion } from 'framer-motion'
 import { AlertTriangle, ArrowLeft, ArrowRight, Check, CheckCircle2, Save, Send, ShieldCheck, Trash2, Upload, XCircle } from 'lucide-react'
 import { toast } from 'sonner'
-import { LOSS_TYPES, POLICY_TYPE_LABELS, REQUIRED_DOCUMENTS, humanize, indianMobileDigits } from '@shared/constants.js'
+import { LOSS_TYPES, POLICY_TYPE_LABELS, REQUIRED_DOCUMENTS, humanize, normalizeContactPhone } from '@shared/constants.js'
 import { claimsService, policiesService } from '@/services/claimsService.js'
 import { documentsService } from '@/services/documentsService.js'
 import { withRequestSignal } from '@/services/apiClient.js'
 import { useAuth } from '@/context/AuthContext.js'
 import { createClaimFormSchema, STEP_FIELDS, serverFieldToForm, stepForField, toDraftPayload } from '@/schemas/claimSchemas.js'
 import { FormField, KeyValue } from '@/components/common/FormField.js'
-import { PhoneInput, formatLocalMobile } from '@/components/common/PhoneInput.js'
+import { CitySelect, CountrySelect, PhoneField, applyCountryChange, useCountries } from '@/components/common/LocationFields.js'
+import { dialCodeOf } from '@/utils/geo.js'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog.js'
 import { Button } from '@/components/ui/button.js'
 import { Input, Textarea } from '@/components/ui/input.js'
@@ -134,11 +135,14 @@ export function NewClaimWizard({ draftId: initialDraftId, initialPolicy }) {
       estimatedLoss: '',
       affectedAsset: '',
       contactName: user?.fullName || '',
-      contactPhone: formatLocalMobile(indianMobileDigits(user?.phone) || ''),
+      contactPhone: normalizeContactPhone(user?.phone) || '',
       contactEmail: user?.email || '',
       declarationAccepted: false,
     },
   })
+  const countries = useCountries()
+  // Once the user picks a dial code themselves, choosing a country no longer changes it.
+  const dialTouched = useRef(false)
   const { register, control, watch, setValue, getValues, trigger, setError, clearErrors, formState } = form
   const policyNumber = watch('policyNumber')
   const lossDate = watch('lossDate')
@@ -231,7 +235,7 @@ const medicalLabels = {
             estimatedLoss: c.estimated_loss ?? '',
             affectedAsset: c.affected_asset || '',
             contactName: c.contact_name || user?.fullName || '',
-            contactPhone: formatLocalMobile(indianMobileDigits(c.contact_phone || user?.phone) || ''),
+            contactPhone: normalizeContactPhone(c.contact_phone || user?.phone) || '',
             contactEmail: c.contact_email || user?.email || '',
             declarationAccepted: Boolean(c.declaration_accepted),
           })
@@ -548,10 +552,23 @@ const medicalLabels = {
                   <Textarea className="min-h-24" placeholder="e.g. 14 MG Road, opposite City Mall, near the metro station" {...register('lossLocation')} />
                 </FormField>
                 <FormField label="City" error={errors.lossCity?.message} required>
-                  <Input autoComplete="address-level2" {...register('lossCity')} />
+                  <Controller control={control} name="lossCity" render={({ field }) => <CitySelect id="lossCity" country={watch('lossCountry')} value={field.value} onChange={(v) => { field.onChange(v); field.onBlur() }} />} />
                 </FormField>
                 <FormField label="Country" error={errors.lossCountry?.message} required>
-                  <Input autoComplete="country-name" {...register('lossCountry')} />
+                  <Controller
+                    control={control}
+                    name="lossCountry"
+                    render={({ field }) => (
+                      <CountrySelect
+                        id="lossCountry"
+                        value={field.value}
+                        onChange={async (name, country) => {
+                          field.onChange(name)
+                          await applyCountryChange({ countries, name, country, form: { getValues, setValue }, dialTouched })
+                        }}
+                      />
+                    )}
+                  />
                 </FormField>
                 <FormField
                   label={isMedicalClaim ? medicalLabels.description : 'Loss description'}
@@ -633,7 +650,7 @@ const medicalLabels = {
                   <Input autoComplete="name" {...register('contactName')} />
                 </FormField>
                 <FormField label="Mobile number" error={errors.contactPhone?.message} required>
-                  <PhoneInput {...register('contactPhone')} />
+                  <Controller control={control} name="contactPhone" render={({ field }) => <PhoneField id="contactPhone" value={field.value} onChange={field.onChange} onDialChange={() => { dialTouched.current = true }} invalid={Boolean(errors.contactPhone)} />} />
                 </FormField>
                 <FormField label="Email" error={errors.contactEmail?.message} required className="sm:col-span-2">
                   <Input type="email" autoComplete="email" {...register('contactEmail')} />
@@ -666,7 +683,7 @@ const medicalLabels = {
                         value: values.affectedAsset,
                       },
                                             { label: 'Documents', value: `${documents.length} uploaded` },
-                                            { label: 'Contact', value: `${values.contactName} · +91 ${values.contactPhone} · ${values.contactEmail}`, wide: true },
+                                            { label: 'Contact', value: `${values.contactName} · ${values.contactPhone} · ${values.contactEmail}`, wide: true },
                                           ]}
                   />
                 </div>

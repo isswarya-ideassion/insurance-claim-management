@@ -1,9 +1,5 @@
 import { z } from 'zod'
-import {
-  INDIAN_MOBILE_MESSAGE,
-  indianMobileDigits,
-  normalizeIndianMobile,
-} from '@shared/constants.js'
+import { contactPhoneError, normalizeContactPhone } from '@shared/constants.js'
 
 export function createClaimFormSchema({
   isHealthClaim = false,
@@ -126,10 +122,10 @@ export function createClaimFormSchema({
 
     contactPhone: z.string()
       .trim()
-      .refine(
-        (v) => indianMobileDigits(v) !== null,
-        INDIAN_MOBILE_MESSAGE
-      ),
+      .superRefine((v, ctx) => {
+        const message = contactPhoneError(v)
+        if (message) ctx.addIssue({ code: 'custom', message })
+      }),
 
     contactEmail: z.string()
       .trim()
@@ -215,7 +211,7 @@ export function toDraftPayload(values, step) {
         : Number(values.estimatedLoss),
     affectedAsset: text(values.affectedAsset),
     contactName: text(values.contactName),
-    contactPhone: normalizeIndianMobile(values.contactPhone),
+    contactPhone: normalizeContactPhone(values.contactPhone),
     contactEmail: text(values.contactEmail),
     declarationAccepted: Boolean(values.declarationAccepted),
     draftStep: step,

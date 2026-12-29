@@ -1,6 +1,6 @@
 import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, XCircle } from 'lucide-react'
 import { beaconDocumentCopy, relevanceReasonOf } from '@shared/beaconCopy.js'
-import { beaconRecommendation, formatDateOnly } from '@/utils/beaconRecommendation.js'
+import { beaconRecommendation, fieldLabel, formatDateOnly } from '@/utils/beaconRecommendation.js'
 import { automationService } from '@/services/automationService.js'
 import { useApiQuery, useAction } from '@/hooks/useApi.js'
 import { useAuth } from '@/context/AuthContext.js'
@@ -49,20 +49,28 @@ const TONES = {
   REJECT: { box: 'border-red-300 bg-red-50', text: 'text-red-900', Icon: XCircle, icon: 'text-red-600' },
 }
 
+const CHIP_TONES = {
+  ok: { cls: 'border-emerald-300 bg-white text-emerald-800', mark: '✓' },
+  warn: { cls: 'border-amber-300 bg-white text-amber-900', mark: '⚠' },
+  bad: { cls: 'border-red-300 bg-white text-red-800', mark: '✗' },
+}
+
 /** Concise Beacon recommendation shown for every reviewed document. */
 function RecommendationBanner({ rec }) {
   const tone = TONES[rec.level]
   return (
     <section role="status" aria-label="Beacon recommendation" className={cn('rounded-lg border p-3', tone.box)}>
-      <p className={cn('flex items-center gap-2 text-sm font-semibold', tone.text)}>
+      <p className={cn('flex flex-wrap items-center gap-2 text-sm font-semibold', tone.text)}>
         <tone.Icon className={cn('size-4 shrink-0', tone.icon)} aria-hidden="true" /> {rec.title}
-        <AiBadge />
+        {rec.heading && <span className="text-xs font-normal opacity-70">· {rec.heading}</span>}
       </p>
       <p className={cn('mt-1 text-sm', tone.text)}>{rec.reason}</p>
-      {rec.checks.length > 0 && (
-        <ul className={cn('mt-1 list-disc space-y-0.5 pl-5 text-sm', tone.text)}>
-          {rec.checks.map((c) => (
-            <li key={c}>{c}</li>
+      {rec.chips.length > 0 && (
+        <ul className="mt-2 flex flex-wrap gap-1.5" aria-label="Checks">
+          {rec.chips.map((c) => (
+            <li key={c.text} className={cn('rounded-full border px-2 py-0.5 text-xs', CHIP_TONES[c.tone].cls)}>
+              <span aria-hidden="true">{CHIP_TONES[c.tone].mark}</span> {c.text}
+            </li>
           ))}
         </ul>
       )}
@@ -139,7 +147,7 @@ export function DocumentAiScanPanel({ document, onRejected, className }) {
         <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
           {found.map((f) => (
             <div key={f.key} className="min-w-0">
-              <dt className="text-xs text-muted-foreground">{f.label}</dt>
+              <dt className="text-xs text-muted-foreground">{fieldLabel(document.doc_type, f)}</dt>
               <dd className="break-words">
                 {fieldText(f)} <span className="text-xs text-muted-foreground">· {Math.round(f.confidence * 100)}%</span>
               </dd>

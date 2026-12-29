@@ -142,10 +142,12 @@ describe('claim form schema', () => {
     expect(stepForField('contactEmail')).toBe(5)
   })
 
-  it('accepts only Indian mobile numbers and sends them as +91 XXXXX XXXXX', () => {
+  it('validates phone numbers by country code and sends them as +91 XXXXX XXXXX or +<dial> <number>', () => {
+    expect(toDraftPayload({ contactPhone: '+44 7911 123456' }, 5).contactPhone).toBe('+44 7911123456')
     const phone = claimFormSchema.shape.contactPhone
     expect(phone.safeParse('98765 43210').success).toBe(true)
-    expect(phone.safeParse('+1 555 0100').success).toBe(false)
+    expect(phone.safeParse('+44 7911123456').success).toBe(true)
+    expect(phone.safeParse('+1 55').success).toBe(false)
     expect(phone.safeParse('12345 67890').success).toBe(false)
     expect(toDraftPayload({ contactPhone: '98765 43210' }, 5).contactPhone).toBe('+91 98765 43210')
     expect(toDraftPayload({ contactPhone: '98765' }, 5).contactPhone).toBeNull()

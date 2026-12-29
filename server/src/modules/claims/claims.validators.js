@@ -2,16 +2,15 @@ import { z } from 'zod'
 import {
   ALL_STATUSES,
   COVERAGE_RESULTS,
-  INDIAN_MOBILE_MESSAGE,
+  contactPhoneError,
   INTAKE_CHECKLIST,
   LIFECYCLE_STAGES,
   POLICY_TYPES,
   PRIORITIES,
   SEGMENTS,
-  indianMobileDigits,
 } from '../../../../shared/constants.js'
 import { paginationSchema } from '../../utils/http.js'
-import { indianMobile } from '../../utils/phone.js'
+import { contactPhone } from '../../utils/phone.js'
 
 const optionalText = (max) => z.string().trim().max(max).optional().nullable()
 
@@ -38,7 +37,7 @@ export const draftSchema = z
     estimatedLoss: z.coerce.number().nonnegative().max(1e11).optional().nullable(),
     affectedAsset: optionalText(250),
     contactName: optionalText(120),
-    contactPhone: z.literal('').transform(() => null).or(indianMobile).optional().nullable(),
+    contactPhone: z.literal('').transform(() => null).or(contactPhone).optional().nullable(),
     contactEmail: z.string().trim().email('Enter a valid email').optional().nullable().or(z.literal('').transform(() => null)),
     declarationAccepted: z.boolean().optional(),
     draftStep: z.coerce.number().int().min(1).max(6).optional(),
@@ -71,7 +70,7 @@ export const submissionReadySchema = z.object({
   estimated_loss: z.coerce.number({ message: 'Estimated loss is required' }).positive('Estimated loss must be greater than zero'),
   affected_asset: z.string({ message: 'Affected property or asset is required' }).min(2),
   contact_name: z.string({ message: 'Contact name is required' }).min(2),
-  contact_phone: z.string({ message: 'Phone number is required' }).refine((v) => indianMobileDigits(v) !== null, INDIAN_MOBILE_MESSAGE),
+  contact_phone: z.string({ message: 'Phone number is required' }).superRefine((v, ctx) => { const m = contactPhoneError(v); if (m) ctx.addIssue({ code: 'custom', message: m }) }),
   contact_email: z.string({ message: 'Email is required' }).email(),
   declaration_accepted: z.literal(true, { message: 'You must accept the declaration and consent' }),
 })
