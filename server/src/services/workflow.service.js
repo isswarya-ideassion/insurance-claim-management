@@ -13,8 +13,9 @@ import {
   allowedTargets,
   GUARD_DESCRIPTIONS,
 } from '../../../shared/workflow.js'
+import { autoAssignClaimRole, autoAssignTask, autoAssignEnabled, closeHandoffTasks } from './autoAssign.service.js'
 import { AppError, businessRule, forbidden, validationError } from '../utils/errors.js'
-import { hoursFromNow } from '../utils/format.js'
+import { formatInr, hoursFromNow } from '../utils/format.js'
 import { recordAudit } from './audit.service.js'
 import { checkClaimEligibility } from './eligibility.service.js'
 import { slaHours } from './config.service.js'
@@ -293,7 +294,8 @@ export async function transitionClaim(ctx, t, claim, toStatus, options = {}) {
     })
   }
 
-  return updated
+  // Auto-assignment can move the claim again (adjuster handoff), so hand back the current row.
+  return autoAssignEnabled(ctx) ? (await t.findById('claims', claim.id)) ?? updated : updated
 }
 
 async function addTask(t, claim, task) {
@@ -331,6 +333,9 @@ async function releaseReserves(t, claim, actorId) {
 
 async function applySideEffects(ctx, t, claim, { from, to, rule, reason }) {
   const actorId = ctx.actor?.id || null
+  const handoff = autoAssignEnabled(ctx)
+  // The previous stage's auto-assigned task is finished once the claim moves on.
+  if (handoff) await closeHandoffTasks(t, claim.id, { stage: to === 'CLOSED' ? null : from, actorId })
 
   if (to === 'CLOSED' && rule.closure === 'PERMITTED_OUTCOME') {
     await t.update(
@@ -369,7 +374,19 @@ async function applySideEffects(ctx, t, claim, { from, to, rule, reason }) {
         created_by: actorId,
       })
     }
-    await notify(ctx, t, {
+    // Least-loaded Compliance & Security reviewer, independent of the people who handled the claim.
+    const assigned = handoff
+      ? await autoAssignTask(ctx, t, claim, {
+          stage: 'COMPLIANCE_REVIEW',
+          role: ROLES.COMPLIANCE_SECURITY,
+          title: `Compliance review required: ${claim.claim_number}`,
+          description: 'Complete the compliance checklist and clear, hold or return the claim.',
+          excludeUserIds: [claim.assigned_adjuster_id, claim.assigned_owner_id, claim.assigned_reviewer_id],
+          slaStage: 'COMPLIANCE_REVIEW',
+          notifyType: 'APPROVAL_REQUIRED',
+        })
+      : null
+    if (!assigned?.assigneeId) await notify(ctx, t, {
       recipientIds: await userIdsWithRole(t, ROLES.COMPLIANCE_SECURITY),
       claimId: claim.id,
       type: 'APPROVAL_REQUIRED',
@@ -395,6 +412,8 @@ async function applySideEffects(ctx, t, claim, { from, to, rule, reason }) {
       })
     }
   }
+
+  if (handoff) await autoAssignOtherStages(ctx, t, claim, { to, from })
 
   if (to === 'ON_HOLD') {
     await notify(ctx, t, {
@@ -429,6 +448,81 @@ async function applySideEffects(ctx, t, claim, { from, to, rule, reason }) {
       { claim_id: claim.id, type: { in: ['INTAKE_REVIEW', 'POLICY_CHECK'] }, status: { in: OPEN_TASK_STATUSES } },
       { status: 'DONE', completed_at: new Date(), completed_by: actorId },
     )
+  }
+}
+
+/**
+ * Stage handoffs beyond intake: each picks the least-loaded eligible person
+ * for the stage the claim has just entered (see autoAssign.service.js).
+ * Settlement approval is routed where the settlement is prepared
+ * (settlements.service.js), and closure where it is requested.
+ */
+async function autoAssignOtherStages(ctx, t, claim, { to }) {
+  if (to === 'DOCUMENT_REVIEW') {
+    await autoAssignClaimRole(ctx, t, claim, { stage: to, role: ROLES.DOCUMENT_REVIEWER, excludeUserIds: [claim.assigned_owner_id] })
+  }
+
+  if (to === 'ADJUSTER_ASSIGNMENT') {
+    const result = await autoAssignClaimRole(ctx, t, claim, { stage: to, role: ROLES.ADJUSTER, excludeUserIds: [claim.assigned_owner_id, claim.assigned_reviewer_id] })
+    if (result?.assigneeId) {
+      // Same outcome as a manual assignment: routing task done, investigation starts.
+      const adjusterId = result.assigneeId
+      await t.update('tasks', { claim_id: claim.id, type: 'ASSIGN_ADJUSTER', status: { in: OPEN_TASK_STATUSES } }, { status: 'DONE', completed_at: new Date(), completed_by: null })
+      if ((await t.count('tasks', { claim_id: claim.id, type: 'INVESTIGATION', status: { in: OPEN_TASK_STATUSES } })) === 0) {
+        await addTask(t, claim, {
+          title: `Investigate claim ${claim.claim_number}`,
+          description: 'Complete the investigation checklist and submit a loss assessment with a reserve recommendation.',
+          type: 'INVESTIGATION',
+          owner_user_id: adjusterId,
+          claimed_at: new Date(),
+          source_stage: 'INVESTIGATION',
+          owner_role: ROLES.ADJUSTER,
+          blocking: true,
+          due_at: hoursFromNow((await slaHours(t, claim.segment, 'INVESTIGATION')) || 240),
+          created_by: null,
+        })
+      }
+      await transitionClaim(ctx, t, { ...claim, assigned_adjuster_id: adjusterId }, 'INVESTIGATION', { system: true, reason: 'Adjuster auto-assigned (least loaded)' })
+      // A person's assignment triggers Beacon's pre-work; so does this one, once it has committed.
+      t.afterCommit(async () => {
+        const { queueAutopilotForClaim } = await import('../modules/automation/autopilot.hooks.js')
+        queueAutopilotForClaim(ctx, claim.id, 'ADJUSTER_ASSIGNED')
+      })
+    }
+  }
+
+  if (to === 'RESERVE_APPROVAL') {
+    const reserve = await t.findOne('reserves', { claim_id: claim.id, approval_status: 'PENDING_REVIEW' }, { orderBy: [['created_at', 'desc']] })
+    if (reserve) {
+      await autoAssignTask(ctx, t, claim, {
+        stage: to,
+        role: ROLES.OPS_MANAGER,
+        title: `Reserve approval: ${claim.claim_number}`,
+        description: `Reserve of ${formatInr(reserve.amount)} is above adjuster authority.`,
+        excludeUserIds: [reserve.set_by, claim.assigned_adjuster_id],
+        limit: { type: 'RESERVE', segment: claim.segment, coverageLine: reserve.coverage_line },
+        requiredAmount: Number(reserve.amount),
+        slaStage: 'RESERVE_APPROVAL',
+        notifyType: 'APPROVAL_REQUIRED',
+      })
+    }
+  }
+
+  if (to === 'PAYMENT_PENDING') {
+    const payment = await t.findOne('payments', { claim_id: claim.id, status: { in: ['PENDING', 'FAILED'] } }, { orderBy: [['created_at', 'desc']] })
+    if (payment) {
+      const steps = await t.findMany('settlement_approval_steps', { where: { payment_id: payment.id } })
+      await autoAssignTask(ctx, t, claim, {
+        stage: to,
+        role: ROLES.PAYMENT_OPERATOR,
+        title: `Payment ready: ${claim.claim_number}`,
+        description: `Approved settlement of ${formatInr(payment.amount)} awaits issuance.`,
+        // Separation of duties: neither the preparer nor any approver may issue it.
+        excludeUserIds: [payment.requested_by, payment.approved_by, ...steps.map((s) => s.approver_id)],
+        link: `/payments/${payment.id}`,
+        slaStage: 'PAYMENT_PENDING',
+      })
+    }
   }
 }
 

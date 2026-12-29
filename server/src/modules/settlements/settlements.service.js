@@ -6,6 +6,7 @@ import { formatInr, maskLast4 } from '../../utils/format.js'
 import { claimScope, loadAccessibleClaim, requirePermission, requireNotOwnClaim, requireTab } from '../../services/access.service.js'
 import { hasActiveComplianceHold, lockClaim, transitionClaim } from '../../services/workflow.service.js'
 import { recordAudit } from '../../services/audit.service.js'
+import { autoAssignEnabled, autoAssignTask } from '../../services/autoAssign.service.js'
 import { assertSettlementApprover, settlementStepCapability } from '../../services/authority.service.js'
 import { settlementApproverRole } from '../../services/config.service.js'
 import { notify, userIdsWithRole } from '../../services/notification.service.js'
@@ -84,7 +85,24 @@ export async function createSettlementRequest(ctx, t, claim) {
   const role = await settlementApproverRole(t, claim.segment, payment.amount)
   await t.insert('settlement_approval_steps', { payment_id: payment.id, step_no: 1, required_role: role, status: 'PENDING' })
   await recordAudit(t, ctx.actor, { action: 'SETTLEMENT_REQUESTED', entityType: 'payment', entityId: payment.id, claimId: claim.id, after: payment, metadata: { approverRole: role } })
-  await notify(ctx, t, {
+  // A Claims Manager step goes to the least-loaded manager whose settlement authority covers the amount
+  // and who did not prepare it; the adjuster step already belongs to the claim's adjuster.
+  const assigned =
+    role === ROLES.OPS_MANAGER && autoAssignEnabled(ctx)
+      ? await autoAssignTask(ctx, t, claim, {
+          stage: 'SETTLEMENT_APPROVAL',
+          role,
+          title: `Settlement approval required: ${claim.claim_number}`,
+          description: `Settlement of ${formatInr(payment.amount)} awaits approval.`,
+          excludeUserIds: [payment.requested_by, evaluation.adjuster_id, claim.assigned_adjuster_id],
+          limit: { type: 'SETTLEMENT', segment: claim.segment, coverageLine: '*' },
+          requiredAmount: Number(payment.amount),
+          link: `/claims/${claim.id}?tab=approvals`,
+          slaStage: 'SETTLEMENT_APPROVAL',
+          notifyType: 'APPROVAL_REQUIRED',
+        })
+      : null
+  if (!assigned?.assigneeId) await notify(ctx, t, {
     recipientIds: role === ROLES.ADJUSTER ? [claim.assigned_adjuster_id].filter(Boolean) : await userIdsWithRole(t, role),
     claimId: claim.id,
     type: 'APPROVAL_REQUIRED',

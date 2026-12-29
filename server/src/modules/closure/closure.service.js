@@ -1,6 +1,7 @@
 import { ROLES } from '../../../../shared/constants.js'
 import { businessRule, forbidden, notFound } from '../../utils/errors.js'
 import { loadAccessibleClaim, requirePermission, requireNotOwnClaim, requireTab } from '../../services/access.service.js'
+import { autoAssignEnabled, autoAssignTask, closeHandoffTasks } from '../../services/autoAssign.service.js'
 import { lockClaim, transitionClaim } from '../../services/workflow.service.js'
 import { recordAudit } from '../../services/audit.service.js'
 import { notify, claimLink, userIdsWithRole } from '../../services/notification.service.js'
@@ -33,7 +34,19 @@ export async function requestClosure(ctx, claimId, { reason }) {
     }
     const request = await t.insert('closure_requests', { claim_id: claimId, requested_by: ctx.actor.id, reason })
     await recordAudit(t, ctx.actor, { action: 'CLOSURE_REQUESTED', entityType: 'closure_request', entityId: request.id, claimId, after: request })
-    await notify(ctx, t, {
+    // Least-loaded Claims Manager other than the requester takes the decision.
+    const assigned = autoAssignEnabled(ctx)
+      ? await autoAssignTask(ctx, t, claim, {
+          stage: 'CLOSURE_REQUEST',
+          role: ROLES.OPS_MANAGER,
+          title: `Closure requested: ${claim.claim_number}`,
+          description: reason,
+          excludeUserIds: [ctx.actor.id, claim.assigned_adjuster_id, claim.assigned_owner_id],
+          link: `${claimLink(claim, false)}?tab=recovery`,
+          notifyType: 'APPROVAL_REQUIRED',
+        })
+      : null
+    if (!assigned?.assigneeId) await notify(ctx, t, {
       recipientIds: await userIdsWithRole(t, ROLES.OPS_MANAGER),
       claimId,
       type: 'APPROVAL_REQUIRED',
@@ -74,6 +87,7 @@ export async function decideClosure(ctx, requestId, { decision, comment }) {
       comments: comment || null,
       reviewed_at: now,
     })
+    if (autoAssignEnabled(ctx)) await closeHandoffTasks(t, claim.id, { stage: 'CLOSURE_REQUEST', actorId: ctx.actor.id })
     const updated = await t.updateById('closure_requests', request.id, {
       status: decision,
       decided_by: ctx.actor.id,

@@ -56,6 +56,9 @@ const schema = z.object({
   // Bearer key for a hosted Ollama (ollama.com) or a self-hosted Ollama behind an authenticating proxy.
   OLLAMA_API_KEY: z.string().optional(),
 
+  // Least-loaded auto-assignment of the next role at every workflow stage handoff.
+  AUTO_ASSIGN_ON_HANDOFF: flag(true),
+
   // Beacon AI Auto-Pilot (AI_PROVIDER=beacon only): straight-through processing
   // of routine intake, document review and adjuster pre-work, with exceptions
   // left for people. AI_AUTOPILOT_ENABLED is the starting state and also turns

@@ -293,6 +293,7 @@ export const TASK_TYPES = [
   'PAYMENT',
   'PAYMENT_BLOCK',
   'CLOSURE',
+  'HANDOFF',
   'POLICY_RENEWAL',
   'GENERAL',
 ]

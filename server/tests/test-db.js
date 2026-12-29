@@ -13,6 +13,8 @@ export const TEST_SETTINGS = {
   DATABASE_SSL: 'disable',
   // Tests never call a real AI provider, whatever server/.env says; AI tests install a test double.
   AI_PROVIDER: 'none',
+  // Existing suites assign people by hand; the auto-assignment tests switch it back on.
+  AUTO_ASSIGN_ON_HANDOFF: 'false',
   MAX_UPLOAD_MB: '10',
   CRON_SECRET: 'test-only-cron-secret-0123456789',
 }

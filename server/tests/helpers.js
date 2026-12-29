@@ -25,11 +25,11 @@ async function withAdmin(fn) {
  * Boots the real API on a private PostgreSQL database cloned from the
  * migrated and seeded template built by tests/global-setup.js.
  */
-export async function createTestContext() {
+export async function createTestContext({ settings = {} } = {}) {
   const template = inject('templateDatabase')
   const name = `${template}_${randomBytes(4).toString('hex')}`
   await withAdmin((c) => c.query(`create database ${name} template ${template}`))
-  const config = loadConfig({ ...TEST_SETTINGS, DATABASE_URL: databaseUrl(name), DB_MIGRATE_ON_START: 'false' })
+  const config = loadConfig({ ...TEST_SETTINGS, ...settings, DATABASE_URL: databaseUrl(name), DB_MIGRATE_ON_START: 'false' })
   const deps = await createDependencies(config, { seed: false })
   const sentEmails = []
   const originalSend = deps.email.send
