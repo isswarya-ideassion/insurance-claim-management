@@ -30,14 +30,56 @@ describe('What Beacon read (Review Document modal)', () => {
       ]),
     )
     renderPanel(doc)
-    expect(await screen.findByText('HP-MOT-100231', { exact: false })).toBeInTheDocument()
-    expect(screen.getByText(/12,000/)).toBeInTheDocument()
+    expect((await screen.findAllByText('HP-MOT-100231', { exact: false })).length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/12,000/).length).toBeGreaterThan(0)
     expect(screen.getByText('EST-2026-48299', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('Harbor Collision Works', { exact: false })).toBeInTheDocument()
     expect(screen.getByText('Issued by (garage / hospital / vendor)')).toBeInTheDocument()
     expect(screen.getByText(/23 Dec 2026|Dec 23, 2026|23\/12\/2026/)).toBeInTheDocument()
     // Empty fields are left out; the empty-state message is not shown.
     expect(screen.queryByText('Insured name')).not.toBeInTheDocument()
+    expect(screen.queryByText('No claim fields could be read from this document.')).not.toBeInTheDocument()
+  })
+
+  const matching = (over = {}) => [
+    { ...field('policy_number', 'Policy number', 'HP-MOT-100231', 0.95), valid: true, matchesCurrent: true, currentValue: 'HP-MOT-100231' },
+    { ...field('estimated_loss', 'Loss amount', 12000, 0.95), valid: true, currentValue: 12000, matchesCurrent: true },
+    { ...field('loss_date', 'Loss date', '2026-12-22T12:00:00.000Z', 0.95), valid: true, currentValue: '2026-12-22T12:00:00.000Z', matchesCurrent: true, ...over },
+  ]
+
+  it('recommends Accept with a one-line reason and shows a date-only loss date without a time', async () => {
+    ensureExtraction.mockResolvedValue(runWith(matching()))
+    renderPanel(doc)
+    expect(await screen.findByText('Recommend: Accept')).toBeInTheDocument()
+    expect(screen.getByText(/Policy HP-MOT-100231, amount .*12,000\.00, and date match the claim\./)).toBeInTheDocument()
+    expect(screen.getByText(/22 Dec 2026/)).toBeInTheDocument()
+    expect(screen.queryByText(/5:30/)).not.toBeInTheDocument()
+  })
+
+  it('recommends Review carefully and lists what to double-check', async () => {
+    const fields = matching()
+    fields[1] = { ...fields[1], value: 20000 }
+    fields[2] = { ...fields[2], confidence: 0.6 }
+    ensureExtraction.mockResolvedValue(runWith(fields))
+    renderPanel(doc)
+    expect(await screen.findByText('Recommend: Review carefully')).toBeInTheDocument()
+    expect(screen.getByText(/differs from the claimed/)).toBeInTheDocument()
+    expect(screen.getByText(/Low confidence .*Loss date/)).toBeInTheDocument()
+  })
+
+  it('recommends Reject for an unrelated file', async () => {
+    const r = runWith(matching())
+    r.run.result.relevance = { status: 'IRRELEVANT', reason: 'UNREADABLE', detail: 'x' }
+    ensureExtraction.mockResolvedValue(r)
+    renderPanel(doc)
+    expect(await screen.findByText('Recommend: Reject')).toBeInTheDocument()
+  })
+
+  it('shows a clean "Photo looks valid" note for a photo with no text fields', async () => {
+    ensureExtraction.mockResolvedValue(runWith([field('estimated_loss', 'Loss amount', null)]))
+    renderPanel({ ...doc, doc_type: 'PHOTOS', mime_type: 'image/png' })
+    expect(await screen.findByText('Recommend: Accept')).toBeInTheDocument()
+    expect(screen.getByText('Photo looks valid', { selector: 'p' })).toBeInTheDocument()
     expect(screen.queryByText('No claim fields could be read from this document.')).not.toBeInTheDocument()
   })
 

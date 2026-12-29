@@ -1,4 +1,6 @@
-import { RefreshCw, ScanSearch } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, XCircle } from 'lucide-react'
+import { beaconDocumentCopy, relevanceReasonOf } from '@shared/beaconCopy.js'
+import { beaconRecommendation, formatDateOnly } from '@/utils/beaconRecommendation.js'
 import { automationService } from '@/services/automationService.js'
 import { useApiQuery, useAction } from '@/hooks/useApi.js'
 import { useAuth } from '@/context/AuthContext.js'
@@ -41,8 +43,35 @@ export function RescanButton({ onClick, loading, disabled, label = 'Re-scan with
   )
 }
 
+const TONES = {
+  ACCEPT: { box: 'border-emerald-300 bg-emerald-50', text: 'text-emerald-900', Icon: CheckCircle2, icon: 'text-emerald-600' },
+  REVIEW: { box: 'border-amber-300 bg-amber-50', text: 'text-amber-950', Icon: AlertTriangle, icon: 'text-amber-700' },
+  REJECT: { box: 'border-red-300 bg-red-50', text: 'text-red-900', Icon: XCircle, icon: 'text-red-600' },
+}
+
+/** Concise Beacon recommendation shown for every reviewed document. */
+function RecommendationBanner({ rec }) {
+  const tone = TONES[rec.level]
+  return (
+    <section role="status" aria-label="Beacon recommendation" className={cn('rounded-lg border p-3', tone.box)}>
+      <p className={cn('flex items-center gap-2 text-sm font-semibold', tone.text)}>
+        <tone.Icon className={cn('size-4 shrink-0', tone.icon)} aria-hidden="true" /> {rec.title}
+        <AiBadge />
+      </p>
+      <p className={cn('mt-1 text-sm', tone.text)}>{rec.reason}</p>
+      {rec.checks.length > 0 && (
+        <ul className={cn('mt-1 list-disc space-y-0.5 pl-5 text-sm', tone.text)}>
+          {rec.checks.map((c) => (
+            <li key={c}>{c}</li>
+          ))}
+        </ul>
+      )}
+    </section>
+  )
+}
+
 function fieldText(f) {
-  if (f.key === 'loss_date') return formatDateTime(f.value)
+  if (f.key === 'loss_date') return formatDateOnly(f.value) ?? formatDateTime(f.value)
   if (f.key === 'document_date') return formatDate(f.value)
   if (f.key === 'estimated_loss') return formatMoney(f.value)
   return String(f.value)
@@ -72,8 +101,16 @@ export function DocumentAiScanPanel({ document, onRejected, className }) {
   const found = (run.result?.fields || []).filter((f) => f.value !== null && f.value !== undefined && f.value !== '')
   // Images show the unrelated-document notice in their forensics panel; other files show it here.
   const unrelatedFile = !document.mime_type?.startsWith('image/') && isIrrelevant(run.result?.relevance)
+  const isPhoto = document.doc_type === 'PHOTOS'
+  const rec = beaconRecommendation({ document, run })
+  if (rec && isIrrelevant(run.result?.relevance)) {
+    // Keep the document-type-specific wording.
+    const copy = beaconDocumentCopy({ docType: document.doc_type, reason: relevanceReasonOf({ reason: run.result.relevance.reason, detail: run.result.relevance.detail }) })
+    rec.reason = copy.message
+  }
   return (
     <div className={cn('space-y-3', className)}>
+    {rec && <RecommendationBanner rec={rec} />}
     {unrelatedFile && (
       <UnnecessaryDocumentNotice documentId={document.id} docType={document.doc_type} reason={run.result.relevance.reason} detail={run.result.relevance.detail} documentStatus={document.status} onRejected={onRejected} />
     )}
@@ -89,7 +126,15 @@ export function DocumentAiScanPanel({ document, onRejected, className }) {
       {run.status === 'FAILED' ? (
         <p className="mt-2 text-sm text-red-700">Beacon could not read this document. Re-scan it, or check the file by eye.</p>
       ) : found.length === 0 ? (
-        <p className="mt-2 text-sm text-muted-foreground">No claim fields could be read from this document.</p>
+        isPhoto ? (
+          rec?.level === 'ACCEPT' && (
+            <p className="mt-2 flex items-center gap-2 text-sm text-emerald-800">
+              <CheckCircle2 className="size-4 text-emerald-600" aria-hidden="true" /> Photo looks valid
+            </p>
+          )
+        ) : (
+          <p className="mt-2 text-sm text-muted-foreground">No claim fields could be read from this document.</p>
+        )
       ) : (
         <dl className="mt-2 grid gap-x-4 gap-y-1 text-sm sm:grid-cols-2">
           {found.map((f) => (
