@@ -70,6 +70,33 @@ function claimMatches(text, claim = {}, policy = null) {
   return found
 }
 
+/*
+ * Readable text that is plainly another kind of document. A résumé can easily
+ * contain a date, an amount or a word like "claims" ("reduced claims backlog"),
+ * which on their own look like weak claim evidence. Three or more résumé
+ * markers settle it, unless the text carries this claim's own policy or claim
+ * number, which a résumé never would.
+ */
+const HEADING = (words) => new RegExp(String.raw`(?:^|\n)[ \t]*(?:${words})[ \t]*(?::|\n|$)`, 'i')
+const RESUME_MARKERS = [
+  /curriculum\s+vitae|(?:^|\n)[ \t]*r[eé]sum[eé][ \t]*(?:\n|$)/i,
+  HEADING('(?:work |professional )?experience'),
+  HEADING('education(?:al background)?'),
+  HEADING('(?:technical |key |core )?skills'),
+  HEADING('(?:personal |academic )?projects'),
+  HEADING('(?:professional |career )?(?:summary|objective|profile)'),
+  HEADING('certifications?'),
+  /github\.com|\bgithub\b/i,
+  /linkedin\.com|\blinkedin\b/i,
+  /\binternships?\b/i,
+]
+
+/** Names the non-claim document kind the text looks like, or null. Pure; exported for tests. */
+export function nonClaimDocumentKind(text) {
+  const t = String(text ?? '')
+  return RESUME_MARKERS.filter((re) => re.test(t)).length >= 3 ? 'RESUME' : null
+}
+
 /**
  * The relevance signals in a piece of text. Pure; exported for tests.
  * Returns the matched terms (at most 8) and whether a date or amount appeared.
@@ -111,6 +138,10 @@ export function assessRelevance({ read, docType, claim = {}, policy = null }) {
   // Only text Beacon read with confidence counts: low-confidence OCR output is
   // noise, and noise can contain "RS" or something that looks like a date.
   const signals = read.hasTextLayer ? relevanceSignals(read.text, { claim, policy }) : []
+  if (read.hasTextLayer && nonClaimDocumentKind(read.text)) {
+    const own = claimMatches(read.text, claim, policy).filter((m) => m === 'policy number' || m === 'claim number')
+    if (!own.length) return { ...base, ...irrelevantVerdict(docType, RELEVANCE_REASONS.UNRELATED_TEXT), signals: [] }
+  }
   if (signals.length) return { ...base, status: RELEVANCE.RELEVANT, signals }
 
   // Text that was read but fits nothing, versus nothing legible to read at all.

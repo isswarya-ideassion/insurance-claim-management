@@ -3,7 +3,7 @@ import { parseContactPhone, formatContactPhone } from '@shared/constants.js'
 import { Combobox } from '@/components/common/Combobox.js'
 import { Input } from '@/components/ui/input.js'
 import { cn } from '@/lib/utils.js'
-import { countryLabel, dialCodeOf, findCountry, loadCities, loadCountries } from '@/utils/geo.js'
+import { countryLabel, dialCodeOf, findCountry, loadCities, loadCountries, loadStates, stateLabelFor } from '@/utils/geo.js'
 
 /** Loaded country list ([] until the data arrives). */
 export function useCountries() {
@@ -42,7 +42,7 @@ export function CountrySelect({ value, onChange, ...props }) {
  * City of `country` (a country name). Offers the country's cities, plus a
  * "Use …" entry for a town that is not listed. Disabled until a country is set.
  */
-export function CitySelect({ country, value, onChange, countries: given, ...props }) {
+export function CitySelect({ country, stateCode = null, value, onChange, countries: given, ...props }) {
   const own = useCountries()
   const countries = given ?? own
   const iso = findCountry(countries, country)?.isoCode
@@ -53,13 +53,13 @@ export function CitySelect({ country, value, onChange, countries: given, ...prop
     setCities([])
     if (!iso) return undefined
     setLoading(true)
-    loadCities(iso)
+    loadCities(iso, stateCode)
       .then((c) => live && setCities(c))
       .finally(() => live && setLoading(false))
     return () => {
       live = false
     }
-  }, [iso])
+  }, [iso, stateCode])
   const options = useMemo(() => cities.map((c) => ({ value: c, label: c })), [cities])
   return (
     <Combobox
@@ -73,6 +73,38 @@ export function CitySelect({ country, value, onChange, countries: given, ...prop
       placeholder={country ? 'Select or type a city' : 'Select a country first'}
       searchPlaceholder="Search or type a city"
       aria-label={props['aria-label'] ?? 'City'}
+    />
+  )
+}
+
+/** States of the selected country (empty when it has none), with the country's own label for them. */
+export function useStates(country, countries) {
+  const iso = findCountry(countries, country)?.isoCode ?? null
+  const [states, setStates] = useState([])
+  useEffect(() => {
+    let live = true
+    setStates([])
+    if (iso) loadStates(iso).then((s) => live && setStates(s))
+    return () => {
+      live = false
+    }
+  }, [iso])
+  return { iso, states, label: stateLabelFor(iso) }
+}
+
+/** State / province / region of `country`, labelled the way that country names it. Hidden by the caller when the country has none. */
+export function StateSelect({ states, value, onChange, label, ...props }) {
+  const options = useMemo(() => states.map((s) => ({ value: s.name, label: s.name })), [states])
+  return (
+    <Combobox
+      {...props}
+      value={value}
+      onChange={(name) => onChange(name, states.find((s) => s.name === name))}
+      options={options}
+      loading={states.length === 0}
+      placeholder={`Select ${label.toLowerCase()}`}
+      searchPlaceholder={`Search ${label.toLowerCase()}`}
+      aria-label={props['aria-label'] ?? label}
     />
   )
 }
@@ -91,6 +123,7 @@ export async function cityBelongsToCountry(countries, countryName, city) {
  * chosen one themselves. `form` is { getValues, setValue }; `dialTouched` a ref.
  */
 export async function applyCountryChange({ countries, name, country, form, dialTouched }) {
+  form.setValue('lossState', '', { shouldDirty: true }) // a state belongs to one country
   const city = form.getValues('lossCity')
   if (city && !(await cityBelongsToCountry(countries, name, city))) form.setValue('lossCity', '', { shouldDirty: true })
   if (country && !dialTouched.current) {

@@ -89,7 +89,7 @@ export function beaconRecommendation({ document, run }) {
   }
 
   const read = fields.filter(hasValue)
-  if (read.length === 0) return out(REC.REVIEW, 'Recommend: Review carefully', 'Beacon could not read any claim fields.', [...chips, chip('bad', 'Nothing readable: check by eye')])
+  if (read.length === 0) return out(REC.REVIEW, 'Recommend: Review carefully', 'Beacon found no claim fields in this document.', [...chips, chip('bad', tpl ? `No claim fields found: not a ${tpl.name}?` : 'No claim fields found')])
 
   let bad = 0
   const addBad = (text) => (bad++, chips.push(chip('bad', text)))

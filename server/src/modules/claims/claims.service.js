@@ -423,7 +423,7 @@ export async function claimStats(ctx) {
   return {
     total,
     newlySubmitted: sum('SUBMITTED'),
-    awaitingVerification: sum('POLICY_VERIFICATION'),
+    awaitingVerification: sum('POLICY_VERIFICATION', 'REOPENED'),
     awaitingDocuments: sum('DOCUMENTS_REQUIRED'),
     inDocumentReview: sum('DOCUMENT_REVIEW'),
     awaitingAdjuster: sum('ADJUSTER_ASSIGNMENT'),

@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest'
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 
 const ensureExtraction = vi.fn()
 vi.mock('@/services/automationService.js', () => ({ automationService: { ensureExtraction: (...a) => ensureExtraction(...a), extract: vi.fn() } }))
@@ -100,5 +100,28 @@ describe('What Beacon read (Review Document modal)', () => {
     ensureExtraction.mockResolvedValue(runWith([field('estimated_loss', 'Estimated loss', null)]))
     renderPanel(doc)
     expect(await screen.findByText('No claim fields could be read from this document.')).toBeInTheDocument()
+  })
+})
+
+describe('Beacon flags a non-claim document (résumé filed as Proof Of Loss)', () => {
+  it('shows a red Recommend: Reject with the document-type-specific reason and no "check by eye" chip', async () => {
+    const r = runWith([])
+    r.run.result.relevance = { status: 'IRRELEVANT', reason: 'UNRELATED_TEXT', detail: 'Beacon read the text in this file, but the extracted text does not match a Proof Of Loss.' }
+    ensureExtraction.mockResolvedValue(r)
+    const onRecommendation = vi.fn()
+    render(<TooltipProvider><DocumentAiScanPanel document={{ ...doc, doc_type: 'PROOF_OF_LOSS' }} onRecommendation={onRecommendation} /></TooltipProvider>)
+    expect(await screen.findByText('Recommend: Reject')).toBeInTheDocument()
+    expect(screen.getAllByText(/could not detect a claim declaration, loss statement/i).length).toBeGreaterThan(0)
+    expect(screen.queryByText('Recommend: Review carefully')).not.toBeInTheDocument()
+    expect(screen.queryByText(/Nothing readable/)).not.toBeInTheDocument()
+    await waitFor(() => expect(onRecommendation).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'REJECT', rejectionReason: expect.stringContaining('Proof Of Loss') })))
+  })
+
+  it('says "No claim fields found" (not "Nothing readable") for a readable file with no fields that is not flagged', async () => {
+    ensureExtraction.mockResolvedValue(runWith([]))
+    renderPanel({ ...doc, doc_type: 'PROOF_OF_LOSS' })
+    expect(await screen.findByText('Recommend: Review carefully')).toBeInTheDocument()
+    expect(screen.getByText(/No claim fields found/)).toBeInTheDocument()
+    expect(screen.queryByText(/Nothing readable/)).not.toBeInTheDocument()
   })
 })

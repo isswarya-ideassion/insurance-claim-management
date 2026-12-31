@@ -441,3 +441,43 @@ describe('Beacon intake parser (the fields shown in "What Beacon read")', () => 
     expect(out.notes.join(' ')).toMatch(/cannot be read|No clear printed text/)
   })
 })
+
+// ---------------------------------------------------------------------------
+// A résumé filed as a claim document
+// ---------------------------------------------------------------------------
+describe('résumé filed under a claim document type', () => {
+  const claim = { claim_number: 'HP-2026-0042', loss_date: '2026-12-26', estimated_loss: 12000 }
+  const policy = { external_policy_no: 'HP-MOT-100231', insured_name: 'Alice Thornton' }
+
+  it.each(['PROOF_OF_LOSS', 'REPAIR_ESTIMATE'])('flags the résumé fixture as irrelevant when filed as %s (Reject, not Review)', async (docType) => {
+    const r = assessRelevance({ read: await read('resume-unrelated.pdf'), docType, claim, policy })
+    // The fixture's footer says "HarborPoint Claims", which used to count as claim evidence.
+    expect(r.status).toBe('IRRELEVANT')
+    expect(r.reason).toBe('UNRELATED_TEXT')
+    expect(r.title).toMatch(docType === 'PROOF_OF_LOSS' ? /Proof Of Loss/i : /repair estimate/i)
+  })
+
+  it('flags a résumé whose dates, amounts and words like "claims" look like weak claim evidence', () => {
+    const text = [
+      'Gokul S', 'Software Development Engineer', 'github.com/gokul  linkedin.com/in/gokul', '',
+      'EXPERIENCE', 'SDE, Acme Pay (Jan 2023 - Present): cut claims backlog by 40%, total savings of Rs. 4,50,000.', 'Intern, Beta Labs (Jun 2022 - Dec 2022)', '',
+      'EDUCATION', 'B.Tech Computer Science, 2018 - 2022', '', 'SKILLS', 'Node.js, React, PostgreSQL', '', 'PROJECTS', 'Claims dashboard',
+    ].join('\n')
+    const r = assessRelevance({ read: { text, hasTextLayer: true, reason: null }, docType: 'PROOF_OF_LOSS', claim, policy })
+    expect(r.status).toBe('IRRELEVANT')
+    expect(r.reason).toBe('UNRELATED_TEXT')
+  })
+
+  it('treats readable text with no claim evidence at all as irrelevant, but unreadable files as unreadable or unknown', () => {
+    const prose = { text: 'The quick brown fox jumps over the lazy dog near the quiet river bank.', hasTextLayer: true, reason: null }
+    expect(assessRelevance({ read: prose, docType: 'PROOF_OF_LOSS', claim, policy })).toMatchObject({ status: 'IRRELEVANT', reason: 'UNRELATED_TEXT' })
+    expect(assessRelevance({ read: { text: 'x', hasTextLayer: false, reason: 'IMAGE_UNREADABLE' }, docType: 'PROOF_OF_LOSS', claim, policy })).toMatchObject({ status: 'IRRELEVANT', reason: 'UNREADABLE' })
+    expect(assessRelevance({ read: { text: '', hasTextLayer: false, reason: 'SCANNED_NEEDS_OCR' }, docType: 'PROOF_OF_LOSS', claim, policy }).status).toBe('UNKNOWN')
+  })
+
+  it('still accepts a genuine proof of loss, and a résumé-looking file that carries the claim’s own policy number', async () => {
+    expect(assessRelevance({ read: await read('proof-of-loss-motor-12000.pdf'), docType: 'PROOF_OF_LOSS', claim, policy }).status).toBe('RELEVANT')
+    const text = 'EXPERIENCE\nEDUCATION\nSKILLS\nPolicy HP-MOT-100231 statement of loss'
+    expect(assessRelevance({ read: { text, hasTextLayer: true, reason: null }, docType: 'PROOF_OF_LOSS', claim, policy }).status).toBe('RELEVANT')
+  })
+})

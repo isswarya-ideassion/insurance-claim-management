@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { AlertTriangle, CheckCircle2, RefreshCw, ScanSearch, XCircle } from 'lucide-react'
 import { beaconDocumentCopy, relevanceReasonOf } from '@shared/beaconCopy.js'
 import { beaconRecommendation, fieldLabel, formatDateOnly } from '@/utils/beaconRecommendation.js'
@@ -90,11 +91,25 @@ function fieldText(f) {
  * (scanning it now if not), then lists what Beacon read. Values are applied
  * to the claim from the Automation tab, not from here.
  */
-export function DocumentAiScanPanel({ document, onRejected, className }) {
+export function DocumentAiScanPanel({ document, onRejected, onRecommendation, className }) {
   const { can } = useAuth()
   const enabled = Boolean(document?.id) && can('automation.extract')
   const query = useApiQuery(() => automationService.ensureExtraction(document.id), [document?.id, document?.version], { enabled, keepPrevious: false })
   const action = useAction()
+  const run0 = query.data?.run
+  const rec = run0 ? beaconRecommendation({ document, run: run0 }) : null
+  if (rec && isIrrelevant(run0.result?.relevance)) {
+    // Keep the document-type-specific wording, and the reason shared with the claimant on rejection.
+    const copy = beaconDocumentCopy({ docType: document.doc_type, reason: relevanceReasonOf({ reason: run0.result.relevance.reason, detail: run0.result.relevance.detail }) })
+    rec.reason = copy.message
+    rec.rejectionReason = copy.rejectionReason
+  }
+  const recLevel = rec?.level ?? null
+  const recRejection = rec?.rejectionReason ?? null
+  // Lets the review dialog start on Reject instead of Accept when Beacon recommends rejecting.
+  useEffect(() => {
+    onRecommendation?.(recLevel ? { level: recLevel, rejectionReason: recRejection } : null)
+  }, [recLevel, recRejection]) // eslint-disable-line react-hooks/exhaustive-deps
   if (!enabled) return null
   if (query.loading && !query.data) return <ScanningSkeleton className={className} />
   if (query.error) return null
@@ -110,12 +125,6 @@ export function DocumentAiScanPanel({ document, onRejected, className }) {
   // Images show the unrelated-document notice in their forensics panel; other files show it here.
   const unrelatedFile = !document.mime_type?.startsWith('image/') && isIrrelevant(run.result?.relevance)
   const isPhoto = document.doc_type === 'PHOTOS'
-  const rec = beaconRecommendation({ document, run })
-  if (rec && isIrrelevant(run.result?.relevance)) {
-    // Keep the document-type-specific wording.
-    const copy = beaconDocumentCopy({ docType: document.doc_type, reason: relevanceReasonOf({ reason: run.result.relevance.reason, detail: run.result.relevance.detail }) })
-    rec.reason = copy.message
-  }
   return (
     <div className={cn('space-y-3', className)}>
     {rec && <RecommendationBanner rec={rec} />}

@@ -12,7 +12,7 @@ import { withRequestSignal } from '@/services/apiClient.js'
 import { useAuth } from '@/context/AuthContext.js'
 import { createClaimFormSchema, STEP_FIELDS, serverFieldToForm, stepForField, toDraftPayload } from '@/schemas/claimSchemas.js'
 import { FormField, KeyValue } from '@/components/common/FormField.js'
-import { CitySelect, CountrySelect, PhoneField, applyCountryChange, useCountries } from '@/components/common/LocationFields.js'
+import { CitySelect, CountrySelect, PhoneField, StateSelect, applyCountryChange, useCountries, useStates } from '@/components/common/LocationFields.js'
 import { dialCodeOf } from '@/utils/geo.js'
 import { ConfirmDialog } from '@/components/common/ConfirmDialog.js'
 import { Button } from '@/components/ui/button.js'
@@ -27,6 +27,7 @@ import { DraftDocumentsList, useDraftDocumentUploads } from '@/components/claims
 import { StatusBadge } from '@/components/common/StatusBadge.js'
 import { formatDate, formatDateTime, formatMoney, toDateTimeLocal } from '@/utils/format.js'
 import { cn } from '@/lib/utils.js'
+import { inferStateCode, loadCities } from '@/utils/geo.js'
 
 const STEPS = [
   { n: 1, label: 'Policy' },
@@ -129,6 +130,7 @@ export function NewClaimWizard({ draftId: initialDraftId, initialPolicy }) {
       lossDate: '',
       lossLocation: '',
       lossCity: '',
+      lossState: '', // only narrows the city list; the claim stores city and country
       lossCountry: 'India',
       lossType: '',
       lossDescription: '',
@@ -145,6 +147,20 @@ export function NewClaimWizard({ draftId: initialDraftId, initialPolicy }) {
   const dialTouched = useRef(false)
   const { register, control, watch, setValue, getValues, trigger, setError, clearErrors, formState } = form
   const policyNumber = watch('policyNumber')
+  const lossCountry = watch('lossCountry')
+  const lossState = watch('lossState')
+  const lossCity = watch('lossCity')
+  const { iso: countryIso, states, label: stateLabel } = useStates(lossCountry, countries)
+  const selectedState = states.find((s) => s.name === lossState) ?? null
+  // Older claims saved only the city: show the state it is in, when that is unambiguous.
+  useEffect(() => {
+    const city = getValues('lossCity')
+    if (!countryIso || !city || getValues('lossState') || states.length === 0) return
+    inferStateCode(countryIso, city).then((code) => {
+      const found = states.find((s) => s.isoCode === code)
+      if (found && !getValues('lossState')) setValue('lossState', found.name)
+    })
+  }, [countryIso, states, lossCity]) // eslint-disable-line react-hooks/exhaustive-deps
   const lossDate = watch('lossDate')
   const lossType = watch('lossType')
   const estimatedLoss = watch('estimatedLoss')
@@ -551,9 +567,6 @@ const medicalLabels = {
 >
                   <Textarea className="min-h-24" placeholder="e.g. 14 MG Road, opposite City Mall, near the metro station" {...register('lossLocation')} />
                 </FormField>
-                <FormField label="City" error={errors.lossCity?.message} required>
-                  <Controller control={control} name="lossCity" render={({ field }) => <CitySelect id="lossCity" country={watch('lossCountry')} value={field.value} onChange={(v) => { field.onChange(v); field.onBlur() }} />} />
-                </FormField>
                 <FormField label="Country" error={errors.lossCountry?.message} required>
                   <Controller
                     control={control}
@@ -567,6 +580,37 @@ const medicalLabels = {
                           await applyCountryChange({ countries, name, country, form: { getValues, setValue }, dialTouched })
                         }}
                       />
+                    )}
+                  />
+                </FormField>
+                {states.length > 0 && (
+                  <FormField label={stateLabel}>
+                    <Controller
+                      control={control}
+                      name="lossState"
+                      render={({ field }) => (
+                        <StateSelect
+                          id="lossState"
+                          label={stateLabel}
+                          states={states}
+                          value={field.value}
+                          onChange={async (name, state) => {
+                            field.onChange(name)
+                            // Keep the city only if it is in the chosen state.
+                            const city = getValues('lossCity')
+                            if (city && state && !(await loadCities(countryIso, state.isoCode)).some((c) => c.toLowerCase() === city.trim().toLowerCase())) setValue('lossCity', '', { shouldDirty: true })
+                          }}
+                        />
+                      )}
+                    />
+                  </FormField>
+                )}
+                <FormField label="City" error={errors.lossCity?.message} required>
+                  <Controller
+                    control={control}
+                    name="lossCity"
+                    render={({ field }) => (
+                      <CitySelect id="lossCity" country={watch('lossCountry')} stateCode={selectedState?.isoCode ?? null} value={field.value} onChange={(v) => { field.onChange(v); field.onBlur() }} />
                     )}
                   />
                 </FormField>

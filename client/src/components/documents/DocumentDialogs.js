@@ -194,14 +194,28 @@ export function ReviewDocumentDialog({ open, onOpenChange, document, onReviewed 
   const [comment, setComment] = useState('')
   const [rejectionReason, setRejectionReason] = useState('')
   const action = useAction()
+  // Once the reviewer picks a decision themselves, Beacon's recommendation no longer changes it.
+  const decided = useRef(false)
 
   useEffect(() => {
     if (open) {
+      decided.current = false
       setDecision('ACCEPT')
       setComment('')
       setRejectionReason('')
     }
   }, [open])
+
+  // Beacon recommends rejecting: start on Reject (with the reason ready for the claimant) so Accept cannot be clicked by accident.
+  function onRecommendation(rec) {
+    if (decided.current || rec?.level !== 'REJECT') return
+    setDecision('REJECT')
+    setRejectionReason((r) => r || rec.rejectionReason || '')
+  }
+  const choose = (d) => {
+    decided.current = true
+    setDecision(d)
+  }
 
   // The one-click reject on a Beacon unnecessary-document notice is a complete review.
   function rejectedByBeaconNotice(result) {
@@ -230,7 +244,7 @@ export function ReviewDocumentDialog({ open, onOpenChange, document, onReviewed 
         </DialogHeader>
         <div className="space-y-4">
           {open && <DocumentImageForensicsPanel document={document} onRejected={rejectedByBeaconNotice} />}
-          {open && <DocumentAiScanPanel document={document} onRejected={rejectedByBeaconNotice} />}
+          {open && <DocumentAiScanPanel document={document} onRejected={rejectedByBeaconNotice} onRecommendation={onRecommendation} />}
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Decision">
             {['ACCEPT', 'REJECT'].map((d) => (
               <button
@@ -238,7 +252,7 @@ export function ReviewDocumentDialog({ open, onOpenChange, document, onReviewed 
                 type="button"
                 role="radio"
                 aria-checked={decision === d}
-                onClick={() => setDecision(d)}
+                onClick={() => choose(d)}
                 className={cn(
                   'rounded-lg border p-3 text-sm font-medium',
                   decision === d ? (d === 'ACCEPT' ? 'border-emerald-500 bg-emerald-50 text-emerald-800' : 'border-red-500 bg-red-50 text-red-800') : 'hover:bg-muted',
